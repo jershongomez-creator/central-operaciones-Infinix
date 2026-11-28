@@ -630,8 +630,8 @@ registerModule('zona', (() => {
         Charts.destroyAll('view');
         const S = an.sum, pill = v => v == null ? '<i class="pill">—</i>' : `<i class="pill ${semaforo(v).cls}">${Math.round(v * 100)}%</i>`;
         const stTag = k => `<i class="pill ${STATUS[k][1]}">${STATUS[k][0]}</i>`;
-        const multi = an.multiZona, RV = roleView(), canPlan = ROLES[me().rol].modules.includes('m2');
-        const evalBlock = typeof Evals !== 'undefined' && ['formador', 'coordinador', 'admin'].includes(me().rol) ? Evals.zoneCardHTML(viewZonas()) : '';
+        const multi = an.multiZona, RV = roleView(), canPlan = userModules().includes('m2');
+        const evalBlock = typeof Evals !== 'undefined' && (['formador', 'coordinador', 'admin'].includes(me().rol) || userHas('evals')) ? Evals.zoneCardHTML(viewZonas()) : '';
         radarData = Advisor.scan(viewStores()); if (RV.salesOnly) radarData.list.sort((a, b) => (a.pacing.indice ?? 9) - (b.pacing.indice ?? 9));
         const critA = radarData.list.filter(d => levelOf(d)[0] === 'rojo').slice(0, 4), critS = an.rows.slice().sort((a, b) => b.prio - a.prio).slice(0, 4);
         const pc = Advisor.pc;
@@ -772,7 +772,7 @@ registerModule('zona', (() => {
     // Qué ve cada cargo en la lista de asesores
     const roleView = () => {
         const r = me().rol;
-        return { evals: r !== 'supervisor', salesOnly: r === 'supervisor', ficha: r !== 'supervisor', plan: ROLES[r].modules.includes('m2'), foco: ['coordinador', 'gerente', 'admin'].includes(r) };
+        return { evals: r !== 'supervisor' || userHas('evals'), salesOnly: r === 'supervisor', ficha: r !== 'supervisor', plan: ROLES[r].modules.includes('m2'), foco: ['coordinador', 'gerente', 'admin'].includes(r) };
     };
     // Prioridad solo por venta (supervisor): ritmo frente a lo esperado a la fecha
     const salesLevel = d => { const x = d.pacing.indice; if (x == null) return ['gris', 'sin_meta']; if (x < .6) return ['rojo', 'critica']; if (x < ((State.radar.ritmoMin || 85) / 100)) return ['rojo', 'alta']; if (x < 1) return ['amarillo', 'media']; return ['verde', 'baja']; };
@@ -916,7 +916,7 @@ registerModule('zona', (() => {
         const by = {}; radarData.list.filter(d => radarSel.has(d.id)).forEach(d => { (by[d.storeId] = by[d.storeId] || []).push(d.nombre); });
         const items = Object.entries(by).map(([storeId, asesores]) => ({ storeId, asesores }));
         if (items.length > 8) return toast(`El plan admite máximo 8 tiendas por día; elegiste asesores de ${items.length}.`, 'warn', 5000);
-        if (!ROLES[me().rol].modules.includes('m2')) return toast('Tu cargo no diligencia plan de trabajo.', 'warn');
+        if (!userModules().includes('m2')) return toast('Tu cargo no diligencia plan de trabajo.', 'warn');
         await persistSnaps();
         Modules.m2.prefill(items);
         navigate('m2');
@@ -938,7 +938,7 @@ registerModule('zona', (() => {
     async function toPlan() {
         if (!selected.size) return toast('Elige al menos un PDV.', 'warn');
         if (selected.size > 8) return toast('El plan admite máximo 8 tiendas por día.', 'warn');
-        if (!ROLES[me().rol].modules.includes('m2')) return toast('Tu cargo no diligencia plan de trabajo.', 'warn');
+        if (!userModules().includes('m2')) return toast('Tu cargo no diligencia plan de trabajo.', 'warn');
         await persistSnaps();
         Modules.m2.prefill([...selected]);
         navigate('m2');

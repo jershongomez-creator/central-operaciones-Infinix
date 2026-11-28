@@ -288,6 +288,9 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - **Reportes de venta**: filtro **Asesores** con selección múltiple (por ejemplo los dos asesores de una tienda); aplica a Por referencia, Día a día y Explorador.
 - **Visita del coordinador**: imagen visual como el análisis de zona: anillos de cumplimiento del PDV, share real, share de cierres y evaluaciones; tarjeta por asesor con anillos de cumplimiento y proyección, llaves ROI 1 / $400K / $700K, lo que le falta y su promedio de evaluaciones; dona de Infinix vs competencia; barras de venta vs meta por referencia; top 5 de la data real y fotos.
 
+## 5r. Novedades v1.21.2
+- **Permisos extra por usuario**: en Gestión › Equipo, el administrador (o coordinador/gerente) puede darle a un supervisor la casilla "🎓 Evaluaciones" (supervisor que también es formador). Ese supervisor ve la pestaña Evaluaciones, carga semanales e iniciales y ve las evaluaciones en el radar y la ficha. Se guarda en staff_users.extraModules; el menú del usuario se actualiza solo.
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).

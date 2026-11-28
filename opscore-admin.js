@@ -31,6 +31,7 @@ registerModule('admin', (() => {
             if (e.target.id === 'as-fzona') { aZona = e.target.value; paint(); }
             if (e.target.dataset.am !== undefined) await advMeta(e.target);
             if (e.target.dataset.amove !== undefined) await advMove(e.target);
+            if (e.target.dataset.xmod) { const [id, k] = e.target.dataset.xmod.split('|'), u = State.staff.find(x => x.id === id); if (u) { const L = new Set(u.extraModules || []); e.target.checked ? L.add(k) : L.delete(k); u.extraModules = [...L]; await Data.set(COL.staff, id, { extraModules: u.extraModules, updatedAt: Date.now() }, true); toast(`${u.nombre}: ${e.target.checked ? 'ahora tiene' : 'ya no tiene'} ${EXTRA_MODULES[k]}. Lo verá al volver a abrir la app.`, 'ok', 5000); } }
             if (e.target.id === 'zn-reg') $('#zn-reg-new').hidden = e.target.value !== '__new';
             if (e.target.dataset.zreg) { const z = State.zones.find(x => x.id === e.target.dataset.zreg); if (z) { z.regional = e.target.value; await Data.set(COL.zones, z.id, { regional: z.regional }, true); toast(`${z.nombre} → regional ${z.regional}`, 'ok'); } }
         });
@@ -306,9 +307,10 @@ registerModule('admin', (() => {
         return `<section class="card">
             <div class="row between wrap"><h3 class="h3">Usuarios del equipo (${list.length})</h3>${isAdmin() && demoN ? `<button class="btn btn-ghost" data-a="users-demo-del">🧹 Eliminar los ${demoN} usuarios de demostración</button>` : ''}</div>
             <p class="mute">Cada integrante se registra solo con su código DCR y la clave inicial de su cargo. Al retirarse, elimínalo aquí y el código queda libre para el reemplazo. Los usuarios <i class="pill">base</i> son genéricos y fijos; los <i class="pill warn">demo</i> son de prueba.</p>
-            <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Código DCR</th><th>Nombre</th><th>Cargo</th><th>Zona / regional</th><th>Registro</th><th></th></tr></thead><tbody>
+            <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Código DCR</th><th>Nombre</th><th>Cargo</th><th>Zona / regional</th><th>Registro</th><th>Permisos extra</th><th></th></tr></thead><tbody>
             ${list.map(u => `<tr><td><b>${esc(u.dcr || '—')}</b></td><td class="l"><b>${esc(u.nombre)}</b> ${u.base ? '<i class="pill">base</i>' : u.demo ? '<i class="pill warn">demo</i>' : ''}</td><td>${ROLES[u.rol] ? ROLES[u.rol].label : esc(u.rol)}</td><td>${['coordinador', 'gerente'].includes(u.rol) && (u.regional || u.zona === 'NACIONAL') ? esc(u.regional || 'NACIONAL') : esc(u.zona || '')}</td><td>${u.createdAt ? dstr(new Date(u.createdAt)) : '—'}</td>
-                <td class="acts">${u.id === mine.userId ? '<small class="mute">Tú</small>' : (u.base && !isAdmin()) ? '' : `<button class="icon-btn" title="Eliminar usuario" data-a="user-del" data-id="${esc(u.id)}">🗑️</button>`}</td></tr>`).join('') || '<tr><td colspan="6">Aún no hay usuarios registrados en tu zona.</td></tr>'}
+                <td>${u.rol === 'supervisor' && (isAdmin() || ['coordinador', 'gerente'].includes(mine.rol)) ? Object.entries(EXTRA_MODULES).map(([k, l]) => `<label class="chip" title="Supervisor que también hace de formador"><input type="checkbox" data-xmod="${esc(u.id)}|${k}" ${(u.extraModules || []).includes(k) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('') : (u.extraModules || []).length ? (u.extraModules || []).map(k => `<i class="pill ok">${esc(EXTRA_MODULES[k] || k)}</i>`).join(' ') : ''}</td>
+                <td class="acts">${u.id === mine.userId ? '<small class="mute">Tú</small>' : (u.base && !isAdmin()) ? '' : `<button class="icon-btn" title="Eliminar usuario" data-a="user-del" data-id="${esc(u.id)}">🗑️</button>`}</td></tr>`).join('') || '<tr><td colspan="7">Aún no hay usuarios registrados en tu zona.</td></tr>'}
             </tbody></table></div></section>`;
     }
 

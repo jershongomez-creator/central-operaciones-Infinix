@@ -2,7 +2,7 @@
 // Un solo lugar para encontrar cualquier reporte: agrupados por tema, con buscador. Cada tarjeta abre la pantalla
 // exacta (por ejemplo Reportes de venta › Día a día o Central de reportes › Inventario).
 registerModule('reportes', (() => {
-    const has = m => ROLES[State.session.rol].modules.includes(m);
+    const has = m => userModules().includes(m);
     const GROUPS = [
         ['📈 Venta', [
             ['ventas', 'refs', '📱', 'Venta por referencia e inventario', 'Cada asesor con inventario y venta por referencia, meta del día y cumplimiento.'],
@@ -55,4 +55,4 @@ registerModule('reportes', (() => {
     return { render };
 })());
 // Enlace "← Reportes" arriba de las pantallas que se abren desde el centro de reportes
-const hubBack = () => State.session && ROLES[State.session.rol].modules.includes('reportes') ? `<button class="btn btn-link hub-back" onclick="navigate('reportes')">← Reportes</button>` : '';
+const hubBack = () => State.session && userModules().includes('reportes') ? `<button class="btn btn-link hub-back" onclick="navigate('reportes')">← Reportes</button>` : '';

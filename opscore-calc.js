@@ -606,7 +606,7 @@ function buildAdvisorCardCanvas(stage, D, autor) {
 function openAdvisorFicha(id, modo) {
     const D = Advisor.byId(id);
     if (!D) { toast('No encontré el diagnóstico de ese asesor.', 'warn'); return; }
-    const s = State.session, canPlan = s && s.type === 'staff' && ROLES[s.rol].modules.includes('m2');
+    const s = State.session, canPlan = s && s.type === 'staff' && userModules(s).includes('m2');
     const salesOnly = s && s.rol === 'supervisor';
     let mode = modo || (s && s.type === 'store' ? 'asesor' : 'asesor');
     const m = openModal(`<div class="seg fa-mode" style="margin-bottom:10px" ${s && s.type === 'store' ? 'hidden' : ''}><button class="seg-btn" data-fmode="asesor">📲 Para el asesor</button><button class="seg-btn" data-fmode="jefes">🗂️ Para jefes (foco de visita)</button></div>

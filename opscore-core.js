@@ -821,6 +821,8 @@ function applyCollections(part) {
     const s = State.session;
     if (s && s.type === 'staff' && part.staff && !State.staff.some(u => u.id === s.userId)) { toast('Tu usuario fue retirado. Vuelve a registrarte si corresponde.', 'warn'); logout(); return; }
     if (s && s.type === 'store' && part.stores && !storeById(s.storeId)) { logout(); return; }
+    // Permisos extra (p. ej. Evaluaciones para un supervisor): el menú se actualiza solo, sin volver a entrar
+    if (s && s.type === 'staff' && part.staff && State.navSig && State.navSig !== userModules().join()) { enterApp(); toast('Tu menú se actualizó con los permisos que te asignaron.', 'info'); return; }
     if (!State.session) { refreshLoginLists(); return; }
     renderHeader();
     const mod = Modules[State.tab];
@@ -1089,7 +1091,7 @@ function enterApp() {
     $('#login-screen').hidden = true; $('#app').hidden = false;
     loadChainView();
     renderHeader();
-    const mods = ROLES[State.session.rol].modules;
+    const mods = userModules(); State.navSig = mods.join();
     const cn = $('#conn'); if (cn) { cn.onclick = openCloudStatus; cn.setAttribute('role', 'button'); cn.tabIndex = 0; }
     const navMods = mods.filter(m => !(NAV_HIDDEN.includes(m) && mods.includes('reportes')));
     $('#tabs').innerHTML = navMods.map(m => `<button class="tab" data-tab="${m}">${NAV_ICON[m] ? `<i class="tab-ic">${NAV_ICON[m]}</i> ` : ''}${MODULE_LABELS[m]}</button>`).join('');
@@ -1242,7 +1244,7 @@ function paintBottomNav(navMods) {
         $$('[data-go]', m).forEach(b => b.onclick = () => { closeModal(m); navigate(b.dataset.go); });
     };
 }
-const navKeyOf = tab => (State.session && ROLES[State.session.rol].modules.includes('reportes') && NAV_PARENT[tab]) || tab;
+const navKeyOf = tab => (State.session && userModules().includes('reportes') && NAV_PARENT[tab]) || tab;
 // Abrir un módulo directo en una de sus pestañas (lo usa el centro de Reportes)
 function goTo(tab, sub) { State.deep = { tab, sub }; navigate(tab); }
 const takeDeep = tab => { const d = State.deep; if (d && d.tab === tab) { State.deep = null; return d.sub; } return null; };
@@ -1254,7 +1256,7 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 
 function navigate(tab) {
-    if (!State.session || !ROLES[State.session.rol].modules.includes(tab)) return;   // RBAC
+    if (!State.session || !userModules().includes(tab)) return;   // RBAC
     State.tab = tab;
     const nk = navKeyOf(tab);
     $$('#tabs .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === nk));

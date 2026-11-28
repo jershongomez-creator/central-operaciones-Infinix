@@ -3,7 +3,7 @@
 // Todo lo editable por negocio vive en este archivo.
 // ============================================================================
 
-const OPS_VERSION = '1.21.1';
+const OPS_VERSION = '1.21.2';
 const APP_NAME = 'Central de Operaciones';
 
 // --- Firebase: proyecto propio de OpsCore -------------------------------------
@@ -63,6 +63,16 @@ const ROLES = {
     gerente:     { label: 'Gerente',       modules: ['reportes', 'zona', 'datos', 'ventas', 'm4', 'm5', 'admin'] },
     admin:       { label: 'Administrador', modules: ['zona', 'reportes', 'm2', 'm3', 'evals', 'datos', 'ventas', 'm4', 'm5', 'admin'] }
 };
+// Permisos extra por usuario (staff_users.extraModules): por ejemplo un supervisor que también es formador (Evaluaciones).
+const EXTRA_MODULES = { evals: '🎓 Evaluaciones (cargar y revisar)' };
+function userModules(s) {
+    s = s || (typeof State !== 'undefined' && State.session); if (!s || !ROLES[s.rol]) return [];
+    const base = ROLES[s.rol].modules.slice(), u = s.type === 'staff' && typeof State !== 'undefined' ? (State.staff || []).find(x => x.id === s.userId) : null;
+    const extra = ((u && u.extraModules) || s.extraModules || []).filter(m => EXTRA_MODULES[m] && !base.includes(m));
+    if (extra.includes('evals')) base.splice(Math.max(0, base.indexOf('datos')), 0, 'evals');
+    return base;
+}
+const userHas = m => userModules().includes(m);
 // Menú: "Reportes" reúne todos los reportes; Reportes de venta y Central de reportes se abren desde allí (no ocupan el menú)
 const NAV_HIDDEN = ['ventas', 'm4'];
 const NAV_PARENT = { ventas: 'reportes', m4: 'reportes' };
