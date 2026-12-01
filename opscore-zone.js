@@ -296,15 +296,17 @@ const ZoneData = (() => {
         const body = await unpack(h.enc, ps.map(p => p.d).join(''));
         return (hyd[key] = { ...h, ...body });
     }
-    async function saveAll(snaps, meta) {
-        const ops = [], s = State.session || {}, heads = [];
+    async function saveAll(snaps, meta, opts = {}) {
+        const ops = [], s = State.session || {}, heads = [], curM = todayStr().slice(0, 7);
         State.zoneSnaps = State.zoneSnaps || {};
         for (const sn of Object.values(snaps)) {
             if (!Object.keys(sn.stores || {}).length) continue;
-            const id = ownerKey() ? ownId(sn.zona, sn.month) : snapId(sn.zona, sn.month), now = Date.now();
-            const doc = { ...sn, ...meta, id, owner: ownerKey(), ownerName: s.nombre || '', ownerRol: s.rol || '', uploadedBy: s.nombre || meta.uploadedBy || '', updatedAt: now, v: now };
+            // Historial (meses anteriores, cargado por el coordinador o el admin): un documento por zona y mes que ven todos
+            const id = opts.hist ? snapId(sn.zona, sn.month) + '__hist' : ownerKey() ? ownId(sn.zona, sn.month) : snapId(sn.zona, sn.month), now = Date.now();
+            const doc = { ...sn, ...meta, id, owner: opts.hist ? 'hist' : ownerKey(), ownerName: s.nombre || '', ownerRol: s.rol || '', uploadedBy: s.nombre || meta.uploadedBy || '', updatedAt: now, v: now, ...(opts.hist ? { hist: true } : {}) };
             delete doc.parts; delete doc.enc;
-            State.zoneSnaps[sn.zona] = doc;
+            if (sn.month === curM) State.zoneSnaps[sn.zona] = doc;          // los demás módulos trabajan siempre con el mes en curso
+            await sumFor(doc, ops, opts.hist);
             const { stores, unmatchedStores, unmatchedRefs, ...head } = doc;
             const pk = await pack({ stores, unmatchedStores: unmatchedStores || {}, unmatchedRefs: unmatchedRefs || {} });
             const parts = []; for (let i = 0; i < pk.data.length; i += PART) parts.push(pk.data.slice(i, i + PART));
@@ -318,6 +320,61 @@ const ZoneData = (() => {
         return r;
     }
     const save = (snap, meta) => saveAll({ [snap.zona]: snap }, meta);
+    // ---- Resumen mensual (pequeño) de cada zona: total, días, referencias y PDV. Con él sale el comparativo mes a mes,
+    // semana a semana y contra el año pasado sin bajar la data completa de cada mes.
+    const sumId = (zona, month) => `zsum_${slug(zona)}_${month}`;
+    function summarize(sn) {
+        const stores = {}, dias = {}, refs = {}; let total = 0;
+        Object.entries(sn.stores || {}).forEach(([id, S]) => {
+            const d = {}; Object.entries(S.dias || {}).forEach(([dd, q]) => { d[dd] = q; dias[dd] = (dias[dd] || 0) + q; });
+            stores[id] = { t: S.total || 0, d, v: S.ventas || {} }; total += S.total || 0;
+            Object.entries(S.ventas || {}).forEach(([k, q]) => { refs[k] = (refs[k] || 0) + q; });
+        });
+        return { id: sumId(sn.zona, sn.month), kind: 'zsum', zona: sn.zona, month: sn.month, corte: sn.corte || '', maxUpload: sn.maxUpload || '', total, dias, refs, stores, at: Date.now(), by: sn.uploadedBy || '', hist: !!sn.hist };
+    }
+    const sumKey = d => (d.maxUpload || ((d.corte || '') + ' 00:00'));
+    const sums = {}; let sumsAt = 0;
+    async function sumFor(doc, ops, force) {
+        const z = summarize(doc), old = sums[z.id] || await Data.getRaw(COL.zoneData, z.id).catch(() => null);
+        if (!force && old && !doc.hist && sumKey(old) > sumKey(z)) return;       // ya hay un resumen con data más nueva
+        sums[z.id] = z; ops.push({ op: 'set', col: COL.zoneData, id: z.id, data: z, merge: false });
+    }
+    // Todos los resúmenes (se leen al abrir el comparativo); los meses que aún no tienen resumen se arman una sola vez
+    async function loadSums(zonas, force) {
+        if (force || !sumsAt || Date.now() - sumsAt > 120000) {
+            const L = await Data.listRaw(COL.zoneData, [['kind', '==', 'zsum']]).catch(() => []);
+            L.forEach(d => { sums[d.id] = d; }); sumsAt = Date.now();
+        }
+        const heads = await Data.listRaw(COL.zoneData, [['zona', 'in', zonas.slice(0, 10)]]).catch(() => []);
+        const need = {}; heads.filter(h => h.kind !== 'zsum' && h.kind !== 'zpart' && h.kind !== 'real' && h.month && !sums[sumId(h.zona, h.month)]).forEach(h => { (need[h.zona + '|' + h.month] = need[h.zona + '|' + h.month] || []).push(h); });
+        for (const [k, L] of Object.entries(need)) {
+            const [zona, month] = k.split('|'); const best = await pick(zona, month, L).catch(() => null); if (!best) continue;
+            const ops = []; await sumFor(best, ops, true); if (ops.length) Data.batch(ops).catch(() => { });
+        }
+        return Object.values(sums).filter(d => zonas.includes(d.zona));
+    }
+    // Meses con data guardada para unas zonas (para el selector de mes del análisis)
+    async function monthsFor(zonas) {
+        const out = new Set();
+        for (let i = 0; i < zonas.length; i += 10) {
+            const L = await Data.listRaw(COL.zoneData, [['zona', 'in', zonas.slice(i, i + 10)]]).catch(() => []);
+            L.forEach(d => { if (d.month && d.kind !== 'zpart' && d.kind !== 'real') out.add(d.month); });
+        }
+        return [...out].sort().reverse();
+    }
+    // Meses que trae un archivo (por la fecha de carga o la de venta) con su última fecha
+    function monthsIn(parsed, map) {
+        const out = {};
+        const col = map.uploadDate !== undefined ? map.uploadDate : map.date; if (col === undefined) return out;
+        parsed.rows.forEach(r => { const d = normDate(String(r[col] ?? '').trim()) || (map.date !== undefined ? normDate(String(r[map.date] ?? '').trim()) : ''); if (!d) return; const m = d.slice(0, 7); if (!out[m] || d > out[m]) out[m] = d; });
+        return out;
+    }
+    // Data de un mes sin tocar la del mes en curso que usan los demás módulos
+    async function loadMonth(zonas, month) {
+        const docs = await Promise.all(zonas.map(z => pick(z, month)));
+        docs.forEach(d => { if (d) foldMerged(d); });
+        return Object.fromEntries(zonas.map((z, i) => [z, docs[i] || null]));
+    }
     // Confirma que la nube ya tiene la versión subida (cuando el internet está lento la subida termina después)
     async function confirmCloud(heads, tries = 12) {
         for (let t = 0; t < tries; t++) {
@@ -334,7 +391,7 @@ const ZoneData = (() => {
     const dayOf = t => t ? dstr(new Date(t)) : '';
     function rank(all) {
         const admin = State.session && State.session.rol === 'admin', mine = ownerKey();
-        const L = all.filter(d => d && !d.demo && (d.stores || d.parts) && d.kind !== 'real' && d.kind !== 'zpart' && (admin || d.owner === mine || !isBaseOwner(d.owner)));
+        const L = all.filter(d => d && !d.demo && (d.stores || d.parts) && d.kind !== 'real' && d.kind !== 'zpart' && d.kind !== 'zsum' && (admin || d.owner === mine || !isBaseOwner(d.owner) || d.ownerRol === 'admin'));
         const k = d => (d.maxUpload || ((d.corte || '') + ' 00:00')) + '|' + String(d.updatedAt || 0).padStart(15, '0');
         L.sort((a, b) => k(b).localeCompare(k(a)));
         if (mine && State.session && ['coordinador', 'gerente', 'admin'].includes(State.session.rol)) {
@@ -369,6 +426,7 @@ const ZoneData = (() => {
         for (let i = 0; i < zonas.length; i += 10) {
             const grp = zonas.slice(i, i + 10);
             unsub.push(Data.watchQuery(COL.zoneData, [['zona', 'in', grp], ['month', '==', month]], async docs => {
+                docs = docs.filter(d => d.month === month && d.kind !== 'zsum');
                 const changed = [];
                 for (const z of grp) {
                     const cur = State.zoneSnaps && State.zoneSnaps[z], best = rank(docs.filter(d => d.zona === z))[0];
@@ -458,7 +516,7 @@ const ZoneData = (() => {
         return { lectura: out, recomendaciones: rec };
     }
 
-    return { readFile, guessMapping, build, merge, analyze, save, saveAll, confirmCloud, live, rank, load, loadMany, current, forStore, norm, PRIORITY, matchModelName, parseAdvisor, matchStore, titleCase, foldMerged };
+    return { readFile, guessMapping, build, merge, analyze, save, saveAll, summarize, loadSums, monthsFor, monthsIn, loadMonth, confirmCloud, live, rank, load, loadMany, current, forStore, norm, PRIORITY, matchModelName, parseAdvisor, matchStore, titleCase, foldMerged };
 })();
 
 // ---------------------------------------------------------------------------
@@ -467,6 +525,7 @@ const ZoneData = (() => {
 registerModule('zona', (() => {
     const me = () => State.session;
     // zonas = alcance del usuario (su zona, su regional o el país); view = '' (todo el alcance) o una zona
+    let zmonth = '', zmonths = [], viewMonth = '', autoPrev = false, extraMonths = [], skipMonths = [];
     let zonas = [], view = '', corte = '', parsed = null, map = {}, manualStores = {}, snaps = {}, tot = null, an = null, fileName = '', selected = new Set(), fresh = false, saveSt = '';
     let radarSel = new Set(), radarAll = false, radarFilter = 'prio', advSel = new Set(), ztab = 'resumen', planBy = 'asesor', planMore = false;
     const ROLE_LABEL = { storeId: 'ID de tienda (Shop ID)', store: 'Tienda / PDV', advisor: 'Asesor / Promotor', ref: 'Referencia / Modelo', qty: 'Unidades (si no hay, cada fila = 1)', date: 'Fecha', zone: 'Zona', region: 'Regional', brand: 'Marca', category: 'Categoría (celular / accesorio)', position: 'Cargo', city: 'Ciudad', chain: 'Cadena' };
@@ -482,12 +541,13 @@ registerModule('zona', (() => {
     async function render(v) {
         zonas = scopedZones();
         view = zonas.length === 1 ? zonas[0] : '';
-        corte = addDays(todayStr(), -1); parsed = null; an = null; selected = new Set(); fresh = false; saveSt = '';
+        corte = addDays(todayStr(), -1); parsed = null; an = null; selected = new Set(); fresh = false; saveSt = ''; zmonth = ''; autoPrev = false;
         const dk = takeDeep('zona'); if (dk) ztab = dk;
         v.innerHTML = `
         <section class="card zhead">
             <div class="zh-top">
                 <div class="grow"><h2 class="h2">Análisis de zona</h2><p class="zh-scope">${esc(scopeLabel())}</p></div>
+                <label class="zh-month" title="Mes del análisis"><span>📅</span><select id="z-month" class="input"><option value="">${esc(mesLargo(todayStr().slice(0, 7)))}</option></select></label>
                 <label class="btn btn-dark zh-load">📂 Cargar data<input type="file" id="z-file" accept=".xlsx,.xls,.csv,.txt" hidden></label>
             </div>
             <p class="hint zh-status" id="z-status"></p>
@@ -505,6 +565,8 @@ registerModule('zona', (() => {
         <div id="z-map"></div>
         <div id="z-out"></div>`;
         if ($('#z-zona')) $('#z-zona').onchange = e => { view = e.target.value; paintChainBtn(); refresh(); };
+        $('#z-month').onchange = e => { zmonth = e.target.value; parsed = null; fresh = false; loadSaved(); };
+        paintMonths();
         $('#z-corte').onchange = e => { corte = e.target.value || corte; if (parsed) analyzeNow(); };
         $('#z-asesor-btn').onclick = openAdvPicker;
         $('#z-file').onchange = e => onFile(e.target.files[0]);
@@ -537,12 +599,30 @@ registerModule('zona', (() => {
         b.title = me().rol === 'admin' ? 'Elige qué cadenas se trabajan en toda la app' : 'Elige qué cadenas ver en tu análisis';
     }
 
+    const curMonth = () => todayStr().slice(0, 7);
+    const prevMonthOf = m => { const d = parseD(m + '-01'); d.setMonth(d.getMonth() - 1); return dstr(d).slice(0, 7); };
+    // Selector de mes: los meses con data guardada de mi alcance (y el mes en curso)
+    async function paintMonths() {
+        zmonths = await ZoneData.monthsFor(zonas).catch(() => []);
+        const sel = $('#z-month'); if (!sel) return;
+        const L = [...new Set([curMonth()].concat(zmonths, viewMonth ? [viewMonth] : []))].sort().reverse();
+        sel.innerHTML = L.map(m => `<option value="${m === curMonth() ? '' : m}" ${(viewMonth || curMonth()) === m ? 'selected' : ''}>${esc(mesLargo(m))}${m === curMonth() ? ' (en curso)' : ''}</option>`).join('');
+    }
     async function loadSaved() {
         const st = $('#z-status'); if (st) st.textContent = 'Buscando la última data guardada…';
-        const month = todayStr().slice(0, 7);
-        const loaded = await ZoneData.loadMany(zonas, month);
+        let month = zmonth || curMonth();
+        let loaded = month === curMonth() ? await ZoneData.loadMany(zonas, month) : await ZoneData.loadMonth(zonas, month);
+        autoPrev = false;
+        // Inicio de mes sin data todavía: se muestra cómo cerró el mes anterior
+        if (!zmonth && !Object.values(loaded).some(d => d && d.stores)) {
+            const ms = await ZoneData.monthsFor(zonas).catch(() => []);
+            const cand = [...new Set([prevMonthOf(month)].concat(ms.filter(m => m < month)))].slice(0, 3);
+            for (const pm of cand) { const l2 = await ZoneData.loadMonth(zonas, pm); if (Object.values(l2).some(d => d && d.stores)) { loaded = l2; month = pm; autoPrev = true; break; } }
+        }
+        viewMonth = month;
         if (typeof Evals !== 'undefined') await Evals.ensureLoaded(zonas, month);
         if (!$('#z-out')) return;
+        paintMonths();
         snaps = {}; Object.entries(loaded).forEach(([z, d]) => { if (d && d.stores) snaps[z] = d; });
         tot = null; fresh = false;
         refresh();
@@ -558,7 +638,8 @@ registerModule('zona', (() => {
             if (!fresh) { corte = sn.corte || corte; if ($('#z-corte')) $('#z-corte').value = corte; }
             presel();
             const withData = Object.keys(snaps).filter(z => viewZonas().includes(z)).length;
-            $('#z-status').innerHTML = fresh ? statusFresh() : `Última data guardada: <b>${esc(sn.fileName || 'archivo')}</b> · corte ${esc(sn.corte)} ${sn.seed ? '· venta oficial precargada en la app' : `· cargada por ${esc(sn.uploadedBy || '—')} el ${esc(dstr(new Date(sn.updatedAt || Date.now())))} a las ${esc(new Date(sn.updatedAt || Date.now()).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' }))}`} · ${an.sum.venta} uds en ${an.sum.conVenta} PDV con venta${viewZonas().length > 1 ? ` de ${withData} zonas` : ''}. Carga un archivo nuevo para actualizar.`;
+            const mTxt = viewMonth && viewMonth !== curMonth() ? `📅 <b>${esc(mesLargo(viewMonth))}</b>${autoPrev ? ` (${esc(mesLargo(curMonth()).split(' ')[0])} aún no tiene data cargada)` : ''} · ` : '';
+            $('#z-status').innerHTML = fresh ? statusFresh() : mTxt + `Última data guardada: <b>${esc(sn.fileName || 'archivo')}</b> · corte ${esc(sn.corte)} ${sn.seed ? '· venta oficial precargada en la app' : `· cargada por ${esc(sn.uploadedBy || '—')} el ${esc(dstr(new Date(sn.updatedAt || Date.now())))} a las ${esc(new Date(sn.updatedAt || Date.now()).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' }))}`} · ${an.sum.venta} uds en ${an.sum.conVenta} PDV con venta${viewZonas().length > 1 ? ` de ${withData} zonas` : ''}. Carga un archivo nuevo para actualizar.`;
             if (!fresh) $('#z-map').innerHTML = '';
             paintOut();
         } else {
@@ -576,7 +657,7 @@ registerModule('zona', (() => {
         if (tot.rowsOtherZone) parts.push(`${tot.rowsOtherZone} filas de otras zonas descartadas`);
         if (tot.rowsNoOficial) parts.push(`${tot.rowsNoOficial} filas de IR u otros canales ignoradas (solo se analizan las 7 cadenas)`);
         if (tot.rowsOtherBrand) parts.push(`${tot.rowsOtherBrand} de otras marcas`);
-        if (tot.rowsOtherMonth) parts.push(`${tot.rowsOtherMonth} de otro mes`);
+        if (tot.rowsOtherMonth) parts.push(`${tot.rowsOtherMonth} de otro mes${extraMonths.length ? ` (${extraMonths.map(m => esc(mesLargo(m).split(' ')[0])).join(', ')} también quedó guardado)` : ''}${skipMonths.length ? ` · ${skipMonths.map(m => esc(mesLargo(m))).join(', ')} no se guarda aquí: va en Cargar datos › Historial` : ''}`);
         if (tot.maxDate) parts.push(`última fecha en la data ${tot.maxDate}`);
         const SV = { local: '. <b>💾 Guardada solo en este equipo</b> (la app no tiene conexión con la nube).', saving: '. <b>⏳ Subiendo la data a la nube…</b>', wait: '. <b>⏳ Guardada en este equipo; terminando de subir a la nube.</b> No cierres la app hasta ver ✅.', slow: '. <b>⚠️ La subida va lenta:</b> la data quedó en cola en este equipo y sube sola cuando mejore la señal. No borres los datos de Chrome.', ok: '. <b>✅ Data en la nube:</b> ya la ven todos los líderes y asesores de la zona (y tus otros equipos).' };
         return parts.join(' · ') + (fresh || !saveSt ? SV.saving : saveSt.startsWith('err:') ? `. <b>❌ La nube no aceptó la data</b> (${esc(saveSt.slice(4))}). Toma captura y avísale al administrador.` : SV[saveSt] || SV.ok);
@@ -610,7 +691,18 @@ registerModule('zona', (() => {
     function analyzeNow(setCorte) {
         if (!parsed) return;
         if (map.store === undefined || map.ref === undefined) { $('#z-out').innerHTML = '<div class="card empty">Indica cuál columna es la tienda y cuál la referencia.</div>'; return; }
+        // Meses del archivo: se guardan el mes en curso y, del 1 al 10, el anterior (cierre). Los meses viejos van por Historial.
+        let MS = {};
+        if (setCorte) {
+            MS = ZoneData.monthsIn(parsed, map); const ks = Object.keys(MS).sort();
+            const ok = m => m === curMonth() || (m === prevMonthOf(curMonth()) && int(todayStr().slice(8)) <= 10);
+            const allow = ks.filter(ok); skipMonths = ks.filter(m => !ok(m));
+            const target = (allow.length ? allow : ks).slice(-1)[0];
+            if (target) { corte = MS[target]; if ($('#z-corte')) $('#z-corte').value = corte; }
+            extraMonths = allow.filter(m => m !== target);
+        }
         const month = corte.slice(0, 7);
+        viewMonth = month; zmonth = month === curMonth() ? '' : month; autoPrev = false;
         const r = ZoneData.build(parsed, map, { zonas, stores: scopedStores(), manualStores, month });
         tot = r.tot;
         if (setCorte && tot.maxDate && tot.maxDate.slice(0, 7) === month) {
@@ -621,7 +713,9 @@ registerModule('zona', (() => {
         }
         Object.values(r.snaps).forEach(sn => { sn.corte = corte; sn.fileName = fileName; sn.uploadedBy = me().nombre; sn.uploadedById = me().userId; sn.columns = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, parsed.headers[v]])); });
         // Las zonas del alcance que no traen filas conservan la data guardada antes
-        Object.entries(r.snaps).forEach(([z, sn]) => { if (Object.keys(sn.stores).length) { snaps[z] = sn; State.zoneSnaps[z] = sn; } });
+        Object.entries(r.snaps).forEach(([z, sn]) => { if (Object.keys(sn.stores).length) { snaps[z] = sn; if (month === curMonth()) State.zoneSnaps[z] = sn; } });
+        // El otro mes que trae el archivo (p. ej. el cierre de noviembre al cargar el 1 de diciembre) se guarda aparte
+        if (setCorte && extraMonths.length) extraMonths.forEach(m => { const r2 = ZoneData.build(parsed, map, { zonas, stores: scopedStores(), manualStores, month: m }); Object.values(r2.snaps).forEach(sn => { sn.corte = r2.tot.maxDate || MS[m]; sn.fileName = fileName; sn.uploadedBy = me().nombre; sn.uploadedById = me().userId; }); ZoneData.saveAll(r2.snaps, { fileName }).then(() => paintMonths()).catch(e => console.warn('otro mes', e)); });
         fresh = true;
         // La data queda guardada de una vez (no hay que esperar a compartir el reporte): la usan el radar, la tarjeta del asesor, el plan y la calculadora
         clearTimeout(analyzeNow.t); analyzeNow.t = setTimeout(() => { saveSt = 'saving'; persistSnaps().then(r => {
@@ -648,7 +742,7 @@ registerModule('zona', (() => {
         radarData = Advisor.scan(viewStores()); if (RV.salesOnly) radarData.list.sort((a, b) => (a.pacing.indice ?? 9) - (b.pacing.indice ?? 9));
         const critA = radarData.list.filter(d => levelOf(d)[0] === 'rojo').slice(0, 4), critS = an.rows.slice().sort((a, b) => b.prio - a.prio).slice(0, 4);
         const pc = Advisor.pc;
-        const tabs = [['resumen', '📋 Resumen'], ['asesores', `👥 Asesores (${radarData.list.length})`], ['tiendas', `🏬 Tiendas (${an.rows.length})`], ['share', '📊 Share real'], ['versus', '⚔️ Infinix vs competencia']].concat(canPlan ? [['plan', '☀️ Plan de trabajo']] : []).concat([['reportes', '📤 Reportes']]);
+        const tabs = [['resumen', '📋 Resumen'], ['asesores', `👥 Asesores (${radarData.list.length})`], ['tiendas', `🏬 Tiendas (${an.rows.length})`], ['comp', '📈 Mes a mes'], ['share', '📊 Share real'], ['versus', '⚔️ Infinix vs competencia']].concat(canPlan ? [['plan', '☀️ Plan de trabajo']] : []).concat([['reportes', '📤 Reportes']]);
         if (!tabs.some(x => x[0] === ztab)) ztab = 'resumen';
         out.innerHTML = `
         <nav class="ztabs" id="z-tabs">${tabs.map(([k, l]) => `<button class="ztab ${ztab === k ? 'on' : ''}" data-ztab="${k}">${l}</button>`).join('')}</nav>
@@ -704,6 +798,7 @@ registerModule('zona', (() => {
 
         ${canPlan ? `<div class="zpanel" data-zp="plan" ${ztab === 'plan' ? '' : 'hidden'}><section class="card" id="z-planbox"></section></div>` : ''}
 
+        <div class="zpanel" data-zp="comp" ${ztab === 'comp' ? '' : 'hidden'}><section class="card"><h3 class="h3">📈 Mes a mes · crecimiento y decrecimiento</h3><p class="hint">Venta Infinix (data plana DCR) mes contra mes, semana del mes contra la del mes anterior y cada semana contra la misma del año pasado. Los meses anteriores se cargan en Cargar datos › Historial de venta.</p><div id="z-comp"></div></section></div>
         <div class="zpanel" data-zp="share" ${ztab === 'share' ? '' : 'hidden'}><section class="card"><h3 class="h3">📊 Market share real · data de las cadenas</h3><p class="hint">Share, puesto y referencias más vendidas por cadena y por tienda según el sell-out que carga el coordinador.</p><div id="z-share"></div></section></div>
         <div class="zpanel" data-zp="versus" ${ztab === 'versus' ? '' : 'hidden'}><section class="card"><h3 class="h3">⚔️ Infinix vs. competencia · lo que reportan las tiendas</h3><p class="hint">Market share con los cierres de los asesores. Elige el mes completo o una semana (W46, W47…).</p><div id="z-versus"></div></section></div>
 
@@ -726,6 +821,7 @@ registerModule('zona', (() => {
         if (typeof paintAdmZone === 'function') paintAdmZone($('#z-adm'), an.rows.map(r => r.st), viewLabel());
         paintRadar();
         if (ztab === 'share' && typeof paintRealShare === 'function') paintRealShare($('#z-share'), an.rows.map(r => r.st), viewLabel());
+        if (ztab === 'comp' && typeof paintZoneComp === 'function') paintZoneComp($('#z-comp'), an.rows.map(r => r.st), viewLabel());
         if (ztab === 'versus' && typeof paintVersus === 'function') paintVersus($('#z-versus'), an.rows.map(r => r.st), viewLabel());
         paintQuick();
         paintPlanBox();
@@ -758,6 +854,7 @@ registerModule('zona', (() => {
     function showTab(k) {
         ztab = k;
         if (k === 'share' && typeof paintRealShare === 'function' && an) paintRealShare($('#z-share'), an.rows.map(r => r.st), viewLabel());
+        if (k === 'comp' && typeof paintZoneComp === 'function' && an) paintZoneComp($('#z-comp'), an.rows.map(r => r.st), viewLabel());
         if (k === 'versus' && typeof paintVersus === 'function' && an) paintVersus($('#z-versus'), an.rows.map(r => r.st), viewLabel());
         $$('#z-tabs [data-ztab]').forEach(b => b.classList.toggle('on', b.dataset.ztab === k));
         $$('#z-out .zpanel').forEach(p => { p.hidden = p.dataset.zp !== k; });
@@ -1031,6 +1128,7 @@ registerModule('zona', (() => {
     // Llegó data nueva de la zona (otro líder o el coordinador la subió): se repinta sin perder lo que se está cargando
     function onZoneData() {
         if (!$('#z-out') || parsed || $('#modal-root').children.length) return;
+        if (viewMonth && viewMonth !== curMonth()) { if (autoPrev && Object.values(State.zoneSnaps || {}).some(d => d && d.month === curMonth())) { zmonth = ''; loadSaved(); } return; }
         snaps = {}; zonas.forEach(z => { const d = State.zoneSnaps[z]; if (d && d.stores) snaps[z] = d; });
         tot = null; fresh = false; refresh();
     }

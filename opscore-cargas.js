@@ -439,10 +439,12 @@ registerModule('datos', (() => {
             <div id="up-mal-out"></div>
         </section>` : ''}
         ${canTarget() && typeof realUploadHTML === 'function' ? realUploadHTML() : ''}
+        ${canTarget() && typeof histUploadHTML === 'function' ? histUploadHTML() : ''}
         <section class="card" id="up-hoy"></section>`;
         if ($('#up-tgt', v)) $('#up-tgt', v).onchange = e => onTarget(e.target.files[0]);
         if ($('#up-mal', v)) $('#up-mal', v).onchange = e => onMalla(e.target.files[0]);
         if (typeof bindRealUpload === 'function') bindRealUpload(v, () => render(view));
+        if (typeof bindHistUpload === 'function') bindHistUpload(v);
         paintHoy();
         try { cargas = await Data.get(COL.config, 'cargas'); } catch (e) { cargas = null; }
         if ($('#up-tgt-last')) $('#up-tgt-last').innerHTML = lastTxt(cargas && cargas.target);

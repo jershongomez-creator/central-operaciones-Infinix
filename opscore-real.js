@@ -140,11 +140,12 @@ const RealData = (() => {
     // Semanas del mes (las de su jueves): W45…W48 en noviembre
     const monthWeeks = ym => evalWeeksOfMonth(ym).map(n => 'W' + pad2(n));
     // Deja solo una semana del archivo (botón de esa semana). Sin fechas: todo el archivo es de esa semana.
+    // Botón de una semana: TODO el archivo queda en esa semana, diga lo que diga su nombre o sus fechas
+    // (si el coordinador lo carga en W49, es W49). Se avisa qué fechas traía el archivo.
     function forWeek(P, ym, w) {
-        const R = weekDates(ym, w), dated = P.rows.some(r => r.fecha);
-        const rows = dated ? P.rows.filter(r => r.fecha >= R.desde && r.fecha <= R.hasta) : P.rows.map(r => ({ ...r, wk: `${ym}|${w}` }));
-        const otras = dated ? [...new Set(P.rows.filter(r => r.fecha && (r.fecha < R.desde || r.fecha > R.hasta)).map(r => wkKey(r.fecha)))].sort() : [];
-        return { ...P, rows, slot: { ym, w, ...R, dated, otras } };
+        const R = weekDates(ym, w), fechas = P.rows.map(r => r.fecha).filter(Boolean).sort();
+        const fileWks = [...new Set(fechas.map(wkKey))].filter(k => k !== 'MES').sort();
+        return { ...P, rows: P.rows.map(r => ({ ...r, wk: `${ym}|${w}` })), slot: { ym, w, ...R, dated: !!fechas.length, fdesde: fechas[0] || '', fhasta: fechas[fechas.length - 1] || '', fileWks, otras: [] } };
     }
     function match(P) {
         const keys = REAL_POOL[P.chain] || (['alkosto', 'ktronix'].includes(P.chain) ? REAL_POOL.corbeta : [P.chain]);
@@ -162,8 +163,8 @@ const RealData = (() => {
             if (!st) { unm[r.tienda] = (unm[r.tienda] || 0) + r.q; return; }
             const S = stores[st.id] = stores[st.id] || {}; S[r.marca] = (S[r.marca] || 0) + r.q;
             const k = r.wk || wkKey(r.fecha), rg = r.wk ? weekDates(r.wk.slice(0, 7), r.wk.slice(8)) : null;
-            const W = weeks[k] = weeks[k] || { desde: r.fecha || (rg ? rg.desde : ''), hasta: r.fecha || (rg ? rg.hasta : ''), stores: {}, refs: {} };
-            if (r.fecha && (!W.desde || r.fecha < W.desde)) W.desde = r.fecha; if (r.fecha && r.fecha > W.hasta) W.hasta = r.fecha;
+            const W = weeks[k] = weeks[k] || { desde: rg ? rg.desde : r.fecha, hasta: rg ? rg.hasta : r.fecha, stores: {}, refs: {} };
+            if (!rg && r.fecha && (!W.desde || r.fecha < W.desde)) W.desde = r.fecha; if (!rg && r.fecha && r.fecha > W.hasta) W.hasta = r.fecha;
             const WS = W.stores[st.id] = W.stores[st.id] || {}; WS[r.marca] = (WS[r.marca] || 0) + r.q;
             if (r.ref) {
                 const rk = `${r.marca}|${r.ref}`, R = refs[st.id] = refs[st.id] || {}; R[rk] = (R[rk] || 0) + r.q;
@@ -286,12 +287,12 @@ async function realVsReporte(stores, month, wk) {
 let RU_MONTH = '';
 const ruMonths = () => [0, -1].map(k => { const d = parseD(todayStr()); d.setDate(1); d.setMonth(d.getMonth() + k); return dstr(d).slice(0, 7); });
 function realUploadHTML() {
-    const month = RU_MONTH && ruMonths().includes(RU_MONTH) ? RU_MONTH : todayStr().slice(0, 7), docs = RealData.docsFor(month), hoy = todayStr();
+    const month = RU_MONTH && RU_MONTH <= todayStr().slice(0, 7) ? RU_MONTH : todayStr().slice(0, 7), docs = RealData.docsFor(month), hoy = todayStr();
     const docOf = k => docs.find(x => x.chain === k) || (k === 'corbeta' ? docs.find(x => x.chain === 'alkosto' || x.chain === 'ktronix') : null);
     const fm = f => `${int(f.slice(8))} ${MESES[+f.slice(5, 7) - 1].slice(0, 3)}`;
     return `<section class="card up-card" id="up-real">
         <div class="up-h"><span class="up-ico">🏬</span><div><h3 class="h3">Data real por cadena · sell-out</h3><p class="mute">Cada semana tiene su botón: <b>W45, W46, W47, W48…</b> Se carga, se reemplaza o se quita sola, sin tocar las demás, y con eso salen el mes completo y el crecimiento semana a semana. Lo que vendió cada marca (y cada referencia) en cada tienda según la cadena: share real, puesto de Infinix, lo que más vende la competencia y alertas cuando el cierre del asesor no coincide. <b>Alkosto y Ktronix van en un solo archivo (Corbeta)</b>, con el código de tienda (UN) o el nombre. Solo la ven los líderes.</p></div></div>
-        <div class="row wrap" style="gap:8px;align-items:center"><label class="lbl" style="margin:0">Mes</label><select class="input" id="ru-m" style="max-width:200px">${ruMonths().map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${esc(mesLargo(m))}</option>`).join('')}</select></div>
+        <div class="row wrap" style="gap:8px;align-items:center"><label class="lbl" style="margin:0">Mes</label><input type="month" class="input" id="ru-m" style="max-width:200px" value="${month}" max="${todayStr().slice(0, 7)}"><small class="mute">Elige cualquier mes (también del año pasado) y carga sus semanas.</small></div>
         <div class="up-real-grid">${REAL_CHAINS.map(([k, l]) => {
             const d = docOf(k), wks = [...new Set(RealData.monthWeeks(month).concat(Object.keys((d && d.weeks) || {}).filter(x => x !== 'MES')))].sort();
             const nOk = wks.filter(w => d && d.weeks && d.weeks[w]).length;
@@ -312,7 +313,7 @@ function bindRealUpload(root, after) {
     const sec = $('#up-real', root); if (!sec) return;
     const month = () => ($('#ru-m', sec) || {}).value || todayStr().slice(0, 7);
     const sel = $('#ru-m', sec);
-    if (sel) sel.onchange = async () => { RU_MONTH = sel.value; await RealData.ensure(RU_MONTH); sec.outerHTML = realUploadHTML(); bindRealUpload(root, after); };
+    if (sel) sel.onchange = async () => { if (!sel.value) return; RU_MONTH = sel.value; await RealData.ensure(RU_MONTH); sec.outerHTML = realUploadHTML(); bindRealUpload(root, after); };
     $$('[data-real]', sec).forEach(inp => inp.onchange = e => { const f = e.target.files[0]; e.target.value = ''; onRealFile(inp.dataset.real, f, after, inp.dataset.rw ? { ym: month(), w: inp.dataset.rw } : null); });
     $$('[data-rwx]', sec).forEach(b => b.onclick = async () => {
         const [k, w] = b.dataset.rwx.split('|'); if (!await confirmBox(`¿Quitar la semana ${w} de la data real? Las demás semanas se conservan.`, 'Quitar')) return;
@@ -335,14 +336,6 @@ async function onRealFile(chain, file, after, slot) {
         const lbl = esc((REAL_CHAINS.find(c => c[0] === chain) || [])[1]);
         const wkTxt = k => { const [ym, w] = k.split('|'), R = RealData.weekDates(ym, w); return `<b>${esc(w)}</b> (${int(R.desde.slice(8))} ${MESES[+R.desde.slice(5, 7) - 1].slice(0, 3)} al ${int(R.hasta.slice(8))} ${MESES[+R.hasta.slice(5, 7) - 1].slice(0, 3)})`; };
         const allWks = [...new Set(P0.rows.map(r => r.fecha).filter(Boolean).map(RealData.wkKey))].sort();
-        if (slot && !P.rows.length) {
-            const R = RealData.weekDates(slot.ym, slot.w);
-            out.innerHTML = `<div class="up-sum err-box"><p>⚠️ El archivo no trae venta de <b>${esc(slot.w)}</b> (${int(R.desde.slice(8))} al ${int(R.hasta.slice(8))} ${MESES[+R.hasta.slice(5, 7) - 1]}). Trae ${allWks.length ? allWks.map(wkTxt).join(', ') : 'otras fechas'}.</p>
-                <p class="hint">Revisa que sea el archivo de esa semana, o guárdalo en la(s) semana(s) que trae.</p>
-                ${allWks.length ? `<button class="btn btn-dark" id="rl-asis">📅 Guardar en ${allWks.map(k => esc(k.slice(8))).join(', ')}</button>` : ''}</div>`;
-            if ($('#rl-asis')) $('#rl-asis').onclick = () => onRealParsed(out, chain, P0, file, after, null, todayStr().slice(0, 7));
-            return;
-        }
         onRealParsed(out, chain, P, file, after, slot, month, P0, allWks, lbl);
     } catch (e) { console.error(e); out.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; }
 }
@@ -360,11 +353,12 @@ function onRealParsed(out, chain, P, file, after, slot, month, P0, allWks) {
         <div class="rl-cols"><span>🏬 Tienda: <b>${esc(P.cols.tienda || '—')}</b></span><span>🏷️ Marca: <b>${esc(P.cols.marca || 'por nombre del modelo')}</b></span><span>📱 Modelo: <b>${esc(P.cols.modelo || '—')}</b></span><span>🔢 Unidades: <b>${esc(P.cols.unidades || '1 por fila')}</b></span><span>📅 Día: <b>${esc(P.cols.fecha || '—')}</b></span></div>
         <p>✅ <b>${Object.keys(P.stores).length}</b> tiendas de la app cruzadas${porCadena ? ` (${esc(porCadena)})` : ''}${P.conRef ? ' · con referencias por modelo' : ''} · ${all} uds · share Infinix <b>${all ? Math.round(inf / all * 100) : 0}%</b>${mine.length && mine.length < Object.keys(P.stores).length ? ` · tu alcance: ${mine.length} tiendas, share <b>${mineA.share == null ? '—' : Math.round(mineA.share * 100) + '%'}</b>` : ''}</p>
         ${wks.length ? `<p>📅 ${slot ? 'Se guarda en' : 'Semanas en el archivo'}: ${wks.map(wkLbl).join(', ')}.${slot && P.slot && !P.slot.dated ? ' El archivo no trae fechas: todo cuenta en esta semana.' : ' Cada semana se guarda aparte: cargar otra no borra esta.'}</p>` : ''}
+        ${slot && P.slot && P.slot.dated && (P.slot.fileWks.length !== 1 || P.slot.fileWks[0] !== `${slot.ym}|${slot.w}`) ? `<p class="hint">ℹ️ El archivo trae ventas del ${int(P.slot.fdesde.slice(8))} ${MESES[+P.slot.fdesde.slice(5, 7) - 1].slice(0, 3)} al ${int(P.slot.fhasta.slice(8))} ${MESES[+P.slot.fhasta.slice(5, 7) - 1].slice(0, 3)} (${P.slot.fileWks.map(k => esc(k.slice(8))).join(', ')}); como lo cargaste en <b>${esc(slot.w)}</b>, todo queda en ${esc(slot.w)}.${P.slot.fileWks.length > 1 ? ' Si prefieres repartirlo por fecha, usa “Guardar por fechas”.' : ''}</p>` : ''}
         ${otras.length ? `<p class="hint">El archivo también trae ${otras.map(k => esc(k.slice(8))).join(', ')}: aquí solo se guarda ${esc(slot.w)}. Para guardarlas todas usa el botón de abajo.</p>` : ''}
         ${Object.keys(P.tx || {}).length ? `<p class="hint">Se suman todos los tipos de venta: ${Object.entries(P.tx).sort((a, b) => b[1] - a[1]).map(([t, q]) => `${esc(t)} ${q}`).join(' · ')}${P.devol ? ` · ${P.devol} devoluciones y anulaciones restadas` : ''}.</p>` : ''}
         ${unm.length ? `<p class="hint">${unm.length} tiendas de la cadena no están en la app y se ignoran (${sum(unm.map(x => x[1]))} uds): ${unm.slice(0, 8).map(([t]) => esc(t)).join(', ')}${unm.length > 8 ? '…' : ''}</p>` : ''}</div>
         <div class="row wrap end" style="gap:8px">${wks.length ? '' : `<label class="lbl" style="margin:0">Periodo</label><input type="date" class="input" id="rl-d" value="${P.desde || month + '-01'}"><span>a</span><input type="date" class="input" id="rl-h" value="${P.hasta || todayStr()}">`}
-        ${otras.length && P0 ? `<button class="btn btn-ghost" id="rl-all">📅 Guardar todas (${allWks.map(k => esc(k.slice(8))).join(', ')})</button>` : ''}
+        ${slot && P0 && allWks && allWks.length > 1 ? `<button class="btn btn-ghost" id="rl-all">📅 Guardar por fechas (${allWks.map(k => esc(k.slice(8))).join(', ')})</button>` : ''}
         <button class="btn btn-primary" id="rl-ok">✅ Guardar${slot ? ' ' + esc(slot.w) : ' data real'}</button></div>`;
     const go = async (btn, PP) => {
         if (!canWrite()) return; busy(btn, true);
@@ -420,8 +414,14 @@ const brandBars = (rank, tot, n = 8) => `<div class="rs-bars">${rank.slice(0, n)
 async function paintRealShare(box, stores, label) {
     if (!box) return;
     box.innerHTML = '<p class="hint">Leyendo la data real de las cadenas…</p>';
-    const month = todayStr().slice(0, 7);
+    const shiftM = (m, k) => { const d = parseD(m + '-01'); d.setMonth(d.getMonth() + k); return dstr(d).slice(0, 7); };
+    let month = RS.month || todayStr().slice(0, 7);
     await RealData.load(month);
+    // Inicio de mes sin data real todavía: se muestra el mes anterior
+    if (!RS.month && !RealData.docsFor(month).length && int(todayStr().slice(8)) <= 10) { const pm = shiftM(month, -1); await RealData.load(pm); if (RealData.docsFor(pm).length) month = pm; }
+    // Para el semana a semana: los dos meses anteriores y los mismos meses del año pasado
+    const evoMonths = [shiftM(month, -2), shiftM(month, -1), month];
+    await Promise.all(evoMonths.concat(evoMonths.map(m => shiftM(m, -12))).filter(m => m !== month).map(m => RealData.ensure(m)));
     const weeks = RealData.weeksOf(month); if (RS.rwk && !weeks.includes(RS.rwk)) RS.rwk = '';
     const L = await realVsReporte(stores, month, RS.rwk);
     if (!box.isConnected) return;
@@ -429,17 +429,20 @@ async function paintRealShare(box, stores, label) {
     RS.cache = { L, label, month };
     const wTxt = w => { const r = RealData.weekRange(month, w); return `${w} · ${r ? int(r.desde.slice(8)) + '–' + int(r.hasta.slice(8)) : ''}`; };
     const perTxt = RS.rwk ? wTxt(RS.rwk) + ' ' + mesLargo(month).split(' ')[0].toLowerCase() : 'Mes de ' + mesLargo(month);
-    const wkSel = weeks.length ? `<div class="vs-wk"><span class="lbl">Periodo</span><div class="seg sm">${[['', 'Mes completo']].concat(weeks.map(w => [w, wTxt(w)])).map(([k, l]) => `<button class="seg-btn ${(RS.rwk || '') === k ? 'active' : ''}" data-rswr="${k}">${esc(l)}</button>`).join('')}</div></div>` : '';
-    const bindWk = () => $$('[data-rswr]', box).forEach(b => b.onclick = () => { RS.rwk = b.dataset.rswr; paintRealShare(box, stores, label); });
+    const mSel = `<label class="vs-month"><span class="lbl">Mes</span><input type="month" class="input" data-rsm value="${month}" max="${todayStr().slice(0, 7)}"></label>`;
+    const wkSel0 = weeks.length ? `<div class="vs-wk"><span class="lbl">Periodo</span><div class="seg sm">${[['', 'Mes completo']].concat(weeks.map(w => [w, wTxt(w)])).map(([k, l]) => `<button class="seg-btn ${(RS.rwk || '') === k ? 'active' : ''}" data-rswr="${k}">${esc(l)}</button>`).join('')}</div></div>` : '';
+    const wkSel = mSel + wkSel0;
+    const bindWk = () => { $$('[data-rswr]', box).forEach(b => b.onclick = () => { RS.rwk = b.dataset.rswr; paintRealShare(box, stores, label); }); $$('[data-rsm]', box).forEach(i => i.onchange = () => { if (!i.value) return; RS.month = i.value === todayStr().slice(0, 7) ? '' : i.value; RS.rwk = ''; paintRealShare(box, stores, label); }); };
     const paint = () => {
         RS.src = 'real';
         const Ls = rsScope(L), A = rsAgg(Ls), alertas = Ls.filter(x => x.alerta && x.real), G = rsGroups(Ls, RS.nivel), lider = A.rank[0], lbl = rsLabel(label);
         const V = refsOf(Ls), infRank = V.all.findIndex(r => r.marca === 'INFINIX'), atk = ataques(V, RS.tienda ? storeById(RS.tienda) : null);
         const porCadena = rsGroups(Ls, 'cadena').map(g => ({ g, V: refsOf(g.L) })).filter(x => x.V.all.length);
         // Semana a semana del alcance filtrado (crecimiento de Infinix y del share)
-        const evo = weeks.map(w => { const Lw = stores.map(st => { const Rw = RealData.forStore(st, month, w); return { st, real: Rw ? RealData.shareOf(Rw.marcas) : null }; }); return { w, A: rsAgg(rsScope(Lw)) }; }).filter(e => e.A.tot);
-        evo.forEach((e, i) => { const p = evo[i - 1]; e.dShare = p && e.A.share != null && p.A.share != null ? Math.round((e.A.share - p.A.share) * 1000) / 10 : null; e.dInf = p && p.A.inf ? (e.A.inf - p.A.inf) / p.A.inf : null; });
-        const evSel = RS.rwk ? evo.find(e => e.w === RS.rwk) : null;
+        const aggW = (m, w) => rsAgg(rsScope(stores.map(st => { const Rw = RealData.forStore(st, m, w); return { st, real: Rw ? RealData.shareOf(Rw.marcas) : null }; })));
+        const evo = evoMonths.flatMap(m => RealData.weeksOf(m).map(w => ({ m, w, A: aggW(m, w) }))).filter(e => e.A.tot);
+        evo.forEach((e, i) => { const p = evo[i - 1]; e.dShare = p && e.A.share != null && p.A.share != null ? Math.round((e.A.share - p.A.share) * 1000) / 10 : null; e.dInf = p && p.A.inf ? (e.A.inf - p.A.inf) / p.A.inf : null; const L = aggW(shiftM(e.m, -12), e.w); e.ly = L.tot ? L : null; e.dLy = e.ly && e.ly.inf ? (e.A.inf - e.ly.inf) / e.ly.inf : null; });
+        const evSel = RS.rwk ? evo.find(e => e.w === RS.rwk && e.m === month) : null;
         if (!A.tot) { box.innerHTML = rsFiltersHTML(L) + wkSel + `<div class="card empty" style="margin-top:10px">${RealData.docsFor(month).length ? 'No hay data real para este filtro.' : 'Aún no hay data real este mes. La carga el coordinador en <b>Cargar datos › Data real por cadena</b>.'} Lo que reportan los asesores en sus cierres está en <b>⚔️ Infinix vs competencia</b>.</div>`; rsBind(box, paint); bindWk(); return; }
         box.innerHTML = `
         ${rsFiltersHTML(L)}${wkSel}
@@ -455,9 +458,9 @@ async function paintRealShare(box, stores, label) {
         </div>
         <details class="card acc" open><summary><span>🏁 Ranking de marcas · ${esc(lbl)}</span></summary>${brandBars(A.rank, A.tot, 11)}</details>
         ${evo.length ? `<details class="card acc" open><summary><span>📈 Semana a semana · crecimiento</span></summary>
-            <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th class="l">Semana</th><th>Infinix</th><th>Crec. Infinix</th><th>Total</th><th>Share</th><th>Var. share</th><th>Puesto</th><th>Marca #1</th></tr></thead><tbody>
-            ${evo.map(e => `<tr class="${RS.rwk === e.w ? 'cur' : ''}"><td class="l"><b>${e.w}</b> <small class="mute">${(r => r ? int(r.desde.slice(8)) + '–' + int(r.hasta.slice(8)) : '')(RealData.weekRange(month, e.w))}</small></td><td><b>${e.A.inf}</b></td><td class="${e.dInf == null ? '' : e.dInf >= 0 ? 'g' : 'r'}">${e.dInf == null ? '—' : (e.dInf >= 0 ? '▲ ' : '▼ ') + Math.abs(Math.round(e.dInf * 100)) + '%'}</td><td>${e.A.tot}</td><td><b>${rsPc(e.A.share)}</b></td><td class="${e.dShare == null ? '' : e.dShare >= 0 ? 'g' : 'r'}">${e.dShare == null ? '—' : (e.dShare >= 0 ? '▲ ' : '▼ ') + Math.abs(e.dShare) + ' pts'}</td><td>${e.A.pos ? '#' + e.A.pos : '—'}</td><td>${e.A.rank[0] ? esc(e.A.rank[0][0]) : '—'}</td></tr>`).join('')}</tbody></table></div>
-            <p class="hint">Crecimiento = unidades Infinix de la semana contra la semana anterior; Var. share = puntos de share ganados o perdidos.</p></details>` : ''}
+            <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th class="l">Semana</th><th>Infinix</th><th>Crec. Infinix</th><th>Total</th><th>Share</th><th>Var. share</th><th>Puesto</th><th>Marca #1</th><th>Año ant.</th></tr></thead><tbody>
+            ${evo.map(e => `<tr class="${RS.rwk === e.w && e.m === month ? 'cur' : ''}"><td class="l"><b>${e.w}</b> <small class="mute">${(r => r ? int(r.desde.slice(8)) + '–' + int(r.hasta.slice(8)) + ' ' + MESES[+r.hasta.slice(5, 7) - 1].slice(0, 3) : '')(RealData.weekRange(e.m, e.w))}</small></td><td><b>${e.A.inf}</b></td><td class="${e.dInf == null ? '' : e.dInf >= 0 ? 'g' : 'r'}">${e.dInf == null ? '—' : (e.dInf >= 0 ? '▲ ' : '▼ ') + Math.abs(Math.round(e.dInf * 100)) + '%'}</td><td>${e.A.tot}</td><td><b>${rsPc(e.A.share)}</b></td><td class="${e.dShare == null ? '' : e.dShare >= 0 ? 'g' : 'r'}">${e.dShare == null ? '—' : (e.dShare >= 0 ? '▲ ' : '▼ ') + Math.abs(e.dShare) + ' pts'}</td><td>${e.A.pos ? '#' + e.A.pos : '—'}</td><td>${e.A.rank[0] ? esc(e.A.rank[0][0]) : '—'}</td><td>${e.ly ? `${e.ly.inf} uds · ${rsPc(e.ly.share)}${e.dLy != null ? ` <b class="${e.dLy >= 0 ? 'g' : 'r'}">${e.dLy >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(e.dLy * 100))}%</b>` : ''}` : '<span class="mute">—</span>'}</td></tr>`).join('')}</tbody></table></div>
+            <p class="hint">Las semanas de los dos meses anteriores también salen. Crecimiento = unidades Infinix contra la semana anterior; Var. share = puntos ganados o perdidos; Año ant. = la misma semana del año pasado (si se cargó su data real).</p></details>` : ''}
         <details class="card acc" open><summary><span>📊 Share real ${RS.nivel === 'tienda' ? 'por tienda' : RS.nivel === 'cadena' ? 'por cadena' : RS.nivel === 'zona' ? 'por zona' : 'por regional'} (${G.length})</span></summary>
             <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>${RS.nivel === 'tienda' ? 'PDV' : RS.nivel === 'cadena' ? 'Cadena' : RS.nivel === 'zona' ? 'Zona' : 'Regional'}</th>${RS.nivel !== 'tienda' ? '<th>PDV</th>' : ''}<th>Infinix</th><th>Total</th><th>Share</th><th>Puesto</th><th>Marca #1</th><th>Ref. #1</th><th>Top marcas</th></tr></thead><tbody>
             ${G.map(g => { const v = refsOf(g.L).all[0]; return `<tr><td class="l">${RS.nivel === 'tienda' ? storeLogo(g.st, 'xs') + ' ' : RS.nivel === 'cadena' ? chainGroupLogo(chainGroup(g.st).key, 'xs') + ' ' : ''}<b>${esc(g.nombre)}</b></td>${RS.nivel !== 'tienda' ? `<td>${g.A.real}</td>` : ''}<td><b>${g.A.inf}</b></td><td>${g.A.tot}</td><td><b>${rsPc(g.A.share)}</b></td><td>${g.A.pos ? '#' + g.A.pos : '—'}</td><td>${g.A.rank[0] ? esc(g.A.rank[0][0]) : '—'}</td><td class="l"><small>${v ? `${esc(v.ref)} (${esc(v.marca)}) ${v.q}` : '—'}</small></td><td class="l"><small>${g.A.rank.slice(0, 4).map(([b, q]) => `${esc(b)} ${rsPc(q / g.A.tot)}`).join(' · ')}</small></td></tr>`; }).join('')}</tbody></table></div>

@@ -58,10 +58,11 @@ const Evals = (() => {
         const out = new Map();
         sheets.forEach((sh, si) => {
             const rows = sh.rows || [];
-            const hi = rows.slice(0, 15).findIndex(r => (r || []).some(c => /^CEDULA|^DOCUMENTO|^IDENTIFICACION/.test(Match.N(c))) && (r || []).some(c => ['NOMBRE DCR', 'PROMOTOR', 'NOMBRE', 'ASESOR', 'NOMBRE COMPLETO', 'NOMBRE ASESOR'].includes(Match.N(c))));
+            const isName = h => ['NOMBRE DCR', 'PROMOTOR', 'NOMBRE', 'ASESOR', 'NOMBRE COMPLETO', 'NOMBRE ASESOR'].includes(h) || /^NOMBRE (DCR|DEL ASESOR|COMPLETO|ASESOR|PROMOTOR)/.test(h);
+            const hi = rows.slice(0, 15).findIndex(r => (r || []).some(c => isName(Match.N(c))) && (r || []).some(c => /^CEDULA|^DOCUMENTO|^IDENTIFICACION|^PUNTO DE VENTA|^TIENDA$|^PDV$/.test(Match.N(c))));
             if (hi < 0) return;
             const H = rows[hi].map(c => Match.N(c)), col = re => H.findIndex(h => re.test(h));
-            const cD = col(/^CEDULA|^DOCUMENTO|^IDENTIFICACION/), cN = H.findIndex(h => ['NOMBRE DCR', 'PROMOTOR', 'NOMBRE', 'ASESOR', 'NOMBRE COMPLETO', 'NOMBRE ASESOR'].includes(h));
+            const cD = col(/^CEDULA|^DOCUMENTO|^IDENTIFICACION/), cN = H.findIndex(isName), cU = col(/^CODIGO DCR|^COD DCR|^USUARIO DCR/);
             const cP = col(/^PUNTO DE VENTA|^TIENDA$|^PDV$|^ALMACEN$/), cZ = col(/^ZONA$/), cC = col(/^CADENA$/);
             for (let i = hi + 1; i < rows.length; i++) {
                 const r = rows[i] || []; let n = String(r[cN] ?? '').trim(); if (!n || /VACANTE|^TOTAL/.test(Match.N(n))) continue;
@@ -71,6 +72,7 @@ const Evals = (() => {
                 if (c.length < 5 && !n) continue;
                 const row = { n: ZoneData.titleCase(n), c, p: cP >= 0 ? String(r[cP] ?? '').trim() : '', z: cZ >= 0 ? String(r[cZ] ?? '').trim() : '', cad: cC >= 0 ? String(r[cC] ?? '').trim() : '', o: si };
                 if (c2) row.c2 = c2;
+                const u = cU >= 0 ? String(r[cU] ?? '').trim().toUpperCase() : ''; if (/^CO\d+/.test(u)) row.u = u;
                 out.set(c || norm(n), row);                // la hoja más nueva (más a la derecha) manda
             }
         });
@@ -87,7 +89,7 @@ const Evals = (() => {
             const st = r.p ? Match.store(r.p, { cadena: r.cad, zona: r.z, stores: State.stores }) : null;
             if (!st && !zonaActiva(r.z)) return;
             const k = r.c || norm(r.n), old = map.get(k); if (!old) nuevos++;
-            const row = { n: r.n, c: r.c || '', s: st ? st.id : (old && old.s) || '', z: st ? st.zona : r.z }; if (r.c2) row.c2 = r.c2;
+            const row = { n: r.n, c: r.c || '', s: st ? st.id : (old && old.s) || '', z: st ? st.zona : r.z }; if (r.c2) row.c2 = r.c2; if (r.u || (old && old.u)) row.u = r.u || old.u;
             map.set(k, row);
         });
         const all = [...map.values()].filter(r => r.s || zonaActiva(r.z));
@@ -271,7 +273,22 @@ const Evals = (() => {
     // Mandan sobre lo que cruza la data (nota corregida, "no la presentó" o una evaluación que la data no reconoció).
     const manId = month => `manual_${month}`;
     const man = {};
-    const ovr = (month, key, w) => ((man[month] || {})[key] || {})[w];
+    // Evaluaciones iniciales: una sola data general (no depende del mes) que se va sumando. Lo que se cargó en noviembre
+    // con la llave del mes ('2026-11~ini') se sigue leyendo y se junta con la general.
+    const INI = 'global~ini';
+    const iniLegacy = () => { const out = []; for (let m = '2026-11'; m <= todayStr().slice(0, 7); ) { out.push(m + '~ini'); const d = parseD(m + '-01'); d.setMonth(d.getMonth() + 1); m = dstr(d).slice(0, 7); } return out; };
+    const ovr = (month, key, w) => { const o = ((man[month] || {})[key] || {})[w]; if (o || month !== INI) return o; for (const L of iniLegacy()) { const x = ((man[L] || {})[key] || {})[w]; if (x) return x; } return undefined; };
+    // Une dos cargas de una misma evaluación: no se pierde ninguna fila (misma cédula, nota y fecha cuentan una vez)
+    const mergeMemo = new Map();
+    function mergeW(a, b) {
+        if (!a) return b; if (!b) return a;
+        const k = `${a.uploadedAt}|${a.rows.length}|${b.uploadedAt}|${b.rows.length}`, m = mergeMemo.get(k); if (m) return m;
+        const seen = new Set(), rows = [];
+        a.rows.concat(b.rows).forEach(r => { const sg = `${r.cedula}|${norm(r.nombre)}|${r.nota}|${r.fecha}`; if (!seen.has(sg)) { seen.add(sg); rows.push(r); } });
+        const nw = (b.uploadedAt || 0) >= (a.uploadedAt || 0) ? b : a;
+        const out = { ...nw, rows, total: rows.length, saved: true, nac: true, uploadedAt: nw.uploadedAt, uploadedBy: nw.uploadedBy, fileName: nw.fileName };
+        mergeMemo.set(k, out); return out;
+    }
     async function loadMan(month) { const d = await Data.get(COL.evalData, manId(month)).catch(() => null); man[month] = (d && d.overrides) || man[month] || {}; return man[month]; }
     async function setManual(month, key, w, val) {         // val: { nota } | { x: true } | null (quitar el ajuste)
         const by = (State.session && State.session.nombre) || '';
@@ -301,6 +318,7 @@ const Evals = (() => {
     }
     // Se leen las cargas de TODAS las zonas (las que alguien dejó por zona antes de v1.21.1 también las ven todos)
     async function load(zonas, month) {
+        if (month === INI) await Promise.all(iniLegacy().map(L => load(zonas, L)));
         const Z = allZ();
         const [docs] = await Promise.all([Promise.all(Z.map(z => Data.get(COL.evalData, docId(z, month)).catch(() => null))), loadNac(month).catch(() => ({})), loadMan(month).catch(() => ({})), loadDir().catch(() => null)]);
         Z.forEach((z, i) => { if (docs[i]) cache[docId(z, month)] = docs[i]; });
@@ -310,6 +328,12 @@ const Evals = (() => {
     const rowSig = r => `${r.cedula}|${norm(r.nombre)}|${r.nota}|${r.fecha}`;
     const weekMemo = {};
     function weeksFor(zonas, month) {
+        if (month !== INI) return weeksFor0(zonas, month);
+        const out = { ...weeksFor0(zonas, INI) };
+        iniLegacy().forEach(L => { const W2 = weeksFor0(zonas, L); Object.entries(W2).forEach(([k, w]) => { out[k] = mergeW(out[k], w); }); });
+        return out;
+    }
+    function weeksFor0(zonas, month) {
         const out = {}, N = nac[month] || {};
         Object.entries(N).forEach(([w, W]) => { out[w] = W; });
         zonas = allZ();                         // todas las zonas: lo que cargue cualquiera lo ven todos
@@ -361,6 +385,7 @@ const Evals = (() => {
     }
     // Quita una semana guardada (en las zonas del alcance y, si quien la quita puede, también la nacional)
     async function removeWeek(zonas, month, w) {
+        if (month === INI) { for (const L of iniLegacy()) await removeWeek(zonas, L, w); }
         const ops = []; zonas = allZ();
         zonas.forEach(z => { const d = cache[docId(z, month)]; if (!d || !d.weeks || !d.weeks[w]) return; const weeks = { ...d.weeks }; delete weeks[w]; const doc = { ...d, weeks, updatedAt: Date.now() }; cache[doc.id] = doc; ops.push({ op: 'set', col: COL.evalData, id: doc.id, data: doc, merge: false }); });
         if (canNacional() && nac[month] && nac[month][w]) { for (let i = 1; i <= Math.max(1, int(nac[month][w].parts)); i++) ops.push({ op: 'del', col: COL.evalData, id: nacId(month, w) + (i > 1 ? '_p' + i : '') }); delete nac[month][w]; }
@@ -430,7 +455,7 @@ const Evals = (() => {
         </section>`;
     }
 
-    return { loadDir, parseDir, saveDir, dir: () => DIR, setManual, ovr, loadMan, guessMapping, roster, rosterAll, matchRow, nameScore, processFile, summarize, load, save, saveNac, saveWeeks, canNacional, weeksFor, keysOf, removeWeek, pendingFor, weeksStatus, forAdvisor, ensureLoaded, zoneCardHTML, docId, cache };
+    return { INI, mergeW, loadDir, parseDir, saveDir, dir: () => DIR, setManual, ovr, loadMan, guessMapping, roster, rosterAll, matchRow, nameScore, processFile, summarize, load, save, saveNac, saveWeeks, canNacional, weeksFor, keysOf, removeWeek, pendingFor, weeksStatus, forAdvisor, ensureLoaded, zoneCardHTML, docId, cache };
 })();
 
 // ---------------------------------------------------------------------------
@@ -460,7 +485,8 @@ registerModule('evals', (() => {
         <div id="ev-out"></div>
         <div id="ev-ini" style="margin-top:14px"></div>`;
         if ($('#ev-zona')) $('#ev-zona').onchange = e => { view = e.target.value; start(); };
-        $('#ev-month').onchange = e => { month = e.target.value || month; start(); };
+        start.picked = false;
+        $('#ev-month').onchange = e => { month = e.target.value || month; start.picked = true; start(); };
         $('#ev-slots').addEventListener('change', e => { if (e.target.dataset.w) onFile(e.target.dataset.w, e.target.files[0]); });
         $('#ev-slots').addEventListener('click', async e => { const b = e.target.closest('[data-del]'); if (!b) return; const w = b.dataset.del; if (!confirm(`¿Quitar la evaluación ${w}? Se borra también de lo guardado.`)) return; delete weeks[w]; paintSlots(); compute(); await Evals.removeWeek(viewZonas(), month, w); toast(`${w} quitada.`, 'ok'); });
         await start();
@@ -472,6 +498,12 @@ registerModule('evals', (() => {
         R = Evals.roster(viewZonas());
         paintDir();
         weeks = { ...Evals.weeksFor(viewZonas(), month) };
+        // Inicio de mes sin semanas cargadas: se muestra el mes anterior (no se borró nada, es otro mes)
+        if (!Object.keys(weeks).length && !start.picked && month === todayStr().slice(0, 7) && int(todayStr().slice(8)) <= 10) {
+            const d = parseD(month + '-01'); d.setMonth(d.getMonth() - 1); const pm = dstr(d).slice(0, 7);
+            await Evals.load(viewZonas(), pm); const w2 = Evals.weeksFor(viewZonas(), pm);
+            if (Object.keys(w2).length) { month = pm; weekKeys = evalWeeksOfMonth(month).map(w => 'W' + w); weeks = { ...w2 }; if ($('#ev-month')) $('#ev-month').value = month; toast(`Se muestran las evaluaciones de ${mesLargo(month)}: ${mesLargo(todayStr().slice(0, 7)).split(' ')[0]} aún no tiene semanas cargadas.`, 'info', 6000); }
+        }
         dirty = false; paintSlots(); compute();
     }
     // Directorio de cédulas (malla de promotores nacional): con él la data cruza igual en todas las zonas
@@ -588,51 +620,53 @@ registerModule('evals', (() => {
 const EvalsIni = (() => {
     const me = () => State.session;
     let zonas = [], view = '', month = '', keys = [], weeks = {}, R = [], S = null, box = null;
-    const mk = () => month + '~ini';
+    const mk = () => Evals.INI;
     const viewZonas = () => view ? [view] : zonas;
     const label = () => view ? `Zona ${view}` : (isAllZones() ? 'Nacional' : (myRegional() && ['coordinador', 'gerente'].includes(me().rol) ? `Regional ${myRegional()}` : `Zona ${zonas[0] || ''}`));
     const nm = k => EVAL_INI_NAME(k);
     async function mount(container) {
         box = container; zonas = scopedZones(); view = zonas.length === 1 ? zonas[0] : (zonas.includes(me().zona) ? me().zona : '');
         month = todayStr().slice(0, 7); weeks = {};
-        box.innerHTML = `<details class="card acc ei-card" open><summary><span>🧪 Evaluaciones iniciales de producto <small class="mute">· ${EVAL_INICIAL.length} productos · todos los asesores del mes, también los retirados</small></span></summary>
-            <p class="mute">Sube la data de cada producto (nombre, cédula y nota). Igual que las semanales: cruza por cédula y por nombre, toma la nota más alta y abajo ves quién las lleva y quién no. Si la carga el administrador, la ven todos los formadores.</p>
+        box.innerHTML = `<details class="card acc ei-card" open><summary><span>🧪 Evaluaciones iniciales de producto <small class="mute">· ${EVAL_INICIAL.length} productos · data general que se va sumando (no depende del mes)</small></span></summary>
+            <p class="mute">Sube la data de cada producto (nombre, cédula y nota). Es una sola data general: cada carga se <b>suma</b> a lo que ya había (no borra a nadie) y se cruza con los asesores de todas las zonas por cédula y por nombre, con la nota más alta. La ven todos los perfiles.</p>
             <div class="row wrap" style="gap:10px;margin-top:10px;align-items:flex-end">
                 ${zonas.length > 1 ? `<label class="field-inline grow"><span class="lbl">Ámbito</span><select id="ei-zona" class="input"><option value="">Todo el alcance · ${zonas.length} zonas</option>${zonas.map(z => `<option value="${esc(z)}" ${z === view ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select></label>` : ''}
-                <label class="field-inline"><span class="lbl">Mes</span><input type="month" id="ei-month" class="input" value="${month}"></label>
+
             </div>
             <div id="ei-slots" class="ev-slots"></div>
             <p class="hint" id="ei-status"></p>
             <div id="ei-out"></div></details>`;
         if ($('#ei-zona', box)) $('#ei-zona', box).onchange = e => { view = e.target.value; start(); };
-        $('#ei-month', box).onchange = e => { month = e.target.value || month; start(); };
         $('#ei-slots', box).addEventListener('change', e => { if (e.target.dataset.wi) onFile(e.target.dataset.wi, e.target.files[0]); });
         $('#ei-slots', box).addEventListener('click', async e => { const b = e.target.closest('[data-deli]'); if (!b) return; const k = b.dataset.deli; if (!confirm(`¿Quitar la evaluación de ${nm(k)}? Se borra también de lo guardado.`)) return; delete weeks[k]; paintSlots(); compute(); await Evals.removeWeek(viewZonas(), mk(), k); toast(`${nm(k)} quitada.`, 'ok'); });
         await start();
     }
     async function start() {
         keys = EVAL_INICIAL.map(x => x[0]);
-        R = Evals.roster(viewZonas(), { retirados: month });
+        { const d = parseD(todayStr().slice(0, 7) + '-01'); d.setMonth(d.getMonth() - 1); R = Evals.roster(viewZonas(), { retirados: dstr(d).slice(0, 7) }); }
         await Evals.load(viewZonas(), mk());
         weeks = { ...Evals.weeksFor(viewZonas(), mk()) };
         paintSlots(); compute();
     }
     function paintSlots() {
-        $('#ei-slots', box).innerHTML = keys.map(k => { const W = weeks[k]; return `<div class="ev-slot ${W ? 'on' : ''}"><b>${esc(nm(k))}</b>${W ? `<span class="ev-file" title="${esc(W.fileName || '')}">📄 ${esc((W.fileName || 'guardada').slice(0, 26))}<br><small>${W.matchedN != null ? W.matchedN : '…'}/${W.total || W.rows.length} cruzadas${W.nac ? ' · 🇨🇴 nacional' : ''}${W.saved ? ' · guardada ✅' : ' · guardando…'}</small></span><small class="ev-when">Última carga: ${W.uploadedAt ? esc(fechaHora(W.uploadedAt)) : '—'}${W.uploadedBy ? ' · ' + esc(W.uploadedBy) : ''}</small><button class="icon-btn" title="Quitar" data-deli="${k}">🗑️</button>` : '<span class="mute">Sin data</span>'}<label class="btn btn-ghost sm">📂 ${W ? 'Reemplazar' : 'Adjuntar'}<input type="file" data-wi="${k}" accept=".xlsx,.xls,.csv,.txt" hidden></label></div>`; }).join('');
+        $('#ei-slots', box).innerHTML = keys.map(k => { const W = weeks[k]; return `<div class="ev-slot ${W ? 'on' : ''}"><b>${esc(nm(k))}</b>${W ? `<span class="ev-file" title="${esc(W.fileName || '')}">📄 ${esc((W.fileName || 'guardada').slice(0, 26))}<br><small>${W.matchedN != null ? W.matchedN : '…'}/${W.total || W.rows.length} cruzadas${W.nac ? ' · 🇨🇴 nacional' : ''}${W.saved ? ' · guardada ✅' : ' · guardando…'}</small></span><small class="ev-when">Última carga: ${W.uploadedAt ? esc(fechaHora(W.uploadedAt)) : '—'}${W.uploadedBy ? ' · ' + esc(W.uploadedBy) : ''}</small>${me().rol === 'admin' ? `<button class="icon-btn" title="Quitar" data-deli="${k}">🗑️</button>` : ''}` : '<span class="mute">Sin data</span>'}<label class="btn btn-ghost sm">📂 ${W ? 'Actualizar (suma)' : 'Adjuntar'}<input type="file" data-wi="${k}" accept=".xlsx,.xls,.csv,.txt" hidden></label></div>`; }).join('');
     }
     async function onFile(k, file) {
         if (!file) return;
         $('#ei-status', box).textContent = `Leyendo ${file.name}…`;
         try {
             const nacional = Evals.canNacional(), allZ = State.zones.map(z => z.nombre);
-            const W = await Evals.processFile(file, Evals.rosterAll());
-            W.uploadedAt = Date.now(); W.uploadedBy = me().nombre; W.nac = false;
+            const W0 = await Evals.processFile(file, Evals.rosterAll()), prev = weeks[k];
+            W0.uploadedAt = Date.now(); W0.uploadedBy = me().nombre;
+            // Se suma a lo que ya estaba: los que ya tenían nota la conservan y se agregan los nuevos
+            const M = prev ? Evals.mergeW(prev, W0) : W0, antes = prev ? prev.rows.length : 0;
+            const W = { ...M, rows: M.rows, total: M.rows.length, fileName: file.name, uploadedAt: W0.uploadedAt, uploadedBy: W0.uploadedBy, nac: false, saved: false, unmatched: W0.unmatched, matchedN: W0.matchedN, how: W0.how, nuevas: M.rows.length - antes };
             weeks[k] = W; paintSlots(); compute();
             await Evals.saveWeeks(nacional ? allZ : scopedZones(), mk(), { [k]: W }, { uploadedBy: me().nombre, uploadedById: me().userId });
             W.saved = true; if (nacional) { W.nac = true; weeks = { ...Evals.weeksFor(viewZonas(), mk()) }; }
             paintSlots(); compute();
             const unm = Object.keys(W.unmatched).length;
-            toast(`${nm(k)}${nacional ? ' (nacional)' : ''}: ${W.matchedN} de ${W.total} filas cruzadas${unm ? ` · ${unm} sin cruzar` : ''}`, unm ? 'warn' : 'ok', 6000);
+            toast(`${nm(k)}: ${W.nuevas} filas nuevas sumadas (total ${W.total}) · ${W0.matchedN} de ${W0.total} del archivo cruzadas${unm ? ` · ${unm} sin cruzar` : ''}`, unm ? 'warn' : 'ok', 7000);
         } catch (e) { console.error(e); toast('No se pudo leer: ' + (e.message || e), 'error', 7000); $('#ei-status', box).textContent = 'No se pudo leer el archivo: ' + (e.message || e); }
         finally { const i = $(`[data-wi="${k}"]`, box); if (i) i.value = ''; }
     }
@@ -658,10 +692,10 @@ const EvalsIni = (() => {
         const tot = A.length, comp = A.filter(a => !a.faltan.length).length, ret = A.filter(a => a.retirado), falt = sum(A.map(a => a.faltan.length));
         const notas = A.flatMap(a => Object.values(a.weeks).map(x => x.best).filter(n => n != null)), prom = notas.length ? Math.round(sum(notas) / notas.length) : null;
         const cls = n => n == null ? '' : n >= 80 ? 'ok' : n >= 70 ? 'warn' : 'bad', editor = me().rol === 'formador';
-        $('#ei-status', box).innerHTML = `${tot} asesores del mes (${tot - ret.length} activos · ${ret.length} retirados) · ${loaded.length} de ${keys.length} productos cargados`;
+        $('#ei-status', box).innerHTML = `${tot} asesores (${tot - ret.length} activos · ${ret.length} retirados) · ${loaded.length} de ${keys.length} productos cargados`;
         S.ini = { A, loaded, tot, comp, falt, prom, ret: ret.length };
         out.innerHTML = `<section class="kpi-row">
-            <div class="kpi hl"><span>Asesores del mes</span><b>${tot}</b><small>${tot - ret.length} activos · ${ret.length} retirados</small></div>
+            <div class="kpi hl"><span>Asesores</span><b>${tot}</b><small>${tot - ret.length} activos · ${ret.length} retirados</small></div>
             <div class="kpi"><span>Al día</span><b>${comp}/${tot}</b><small>con las ${loaded.length} evaluaciones cargadas</small></div>
             <div class="kpi ${falt ? 'warn' : ''}"><span>Evaluaciones faltantes</span><b>${falt}</b><small>en ${A.filter(a => a.faltan.length).length} asesores</small></div>
             <div class="kpi"><span>Cumplimiento</span><b>${tot && loaded.length ? Math.round((tot * loaded.length - falt) / (tot * loaded.length) * 100) + '%' : '—'}</b><small>promedio de notas ${prom == null ? '—' : prom}</small></div></section>
@@ -671,6 +705,8 @@ const EvalsIni = (() => {
             <section class="card"><h3 class="h3">⏳ Quiénes faltan (${A.filter(a => a.faltan.length).length})</h3>
                 ${A.filter(a => a.faltan.length).length ? `<ul class="insights">${A.filter(a => a.faltan.length).sort((x, y) => y.faltan.length - x.faltan.length).map(a => `<li class="${a.retirado ? 'ei-ret-li' : ''}"><b>${esc(a.nombre)}</b> <small class="mute">${esc(a.tienda)}${a.retirado ? ' · retirado' : ''}</small>: faltan ${a.faltan.length} (${a.faltan.map(nm).map(esc).join(', ')})</li>`).join('')}</ul>` : '<p class="mute">✅ Todos llevan las evaluaciones cargadas.</p>'}</section>
         </div>
+        ${comp ? `<details class="card acc" open><summary><span>✅ Al 100% · ${comp} asesores con las ${loaded.length} evaluaciones</span></summary>
+            <div class="ei-full">${(() => { const G = {}; A.filter(a => !a.faltan.length).forEach(a => { const z = (storeById(a.storeId) || {}).zona || '—'; (G[z] = G[z] || []).push(a); }); return Object.entries(G).sort().map(([z, L]) => `<div><b>${esc(z)} <small class="mute">${L.length}</small></b>${L.map(a => `<span>${esc(a.nombre)} <small class="mute">${esc(a.tienda)}</small></span>`).join('')}</div>`).join(''); })()}</div></details>` : ''}
         <section class="card"><div class="row between wrap" style="gap:8px"><h3 class="h3">Detalle por asesor</h3><input class="input" id="ei-q" placeholder="🔎 Buscar asesor o tienda" style="max-width:260px"></div>
             <p class="hint"><span class="ei-ret-tag">Retirado</span> = asesor que estuvo en el mes y ya se retiró: sí cuenta para tu medición.${editor ? ' ✏️ Toca una nota para corregirla.' : ''}</p>
             <div class="tbl-scroll"><table class="tbl compact" id="ei-det"><thead><tr><th>PDV</th><th>Asesor</th><th>Cédula</th>${loaded.map(k => `<th title="${esc(nm(k))}">${esc(nm(k).replace(/^(NOTE|Note|HOT|SMART|GT|XPAD|XBUDS) /, m => m.charAt(0) + '. ').slice(0, 12))}</th>`).join('')}<th>Llevan</th></tr></thead><tbody>
