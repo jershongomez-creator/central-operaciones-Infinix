@@ -56,13 +56,16 @@ const ZoneData = (() => {
         if (name.endsWith('.csv') || name.endsWith('.txt')) return parseCSV(await file.text());
         if (typeof XL !== 'undefined' && (file.size || 0) > 2.5e6 && !name.endsWith('.xls')) {          // archivo grande: lector rápido
             try {
-                const S = await XL.fast(file);
-                if (S && S[0].rows.length) return splitHeader(S[0].rows.filter(r => r.some(x => x !== '' && x != null)).map(r => r.map(v => cellText({ value: v }))));
+                const S = await XL.fast(file, null, { all: true });
+                if (S && S.some(x => x.rows.length)) return joinSheets(S.map(x => x.rows.filter(r => r.some(v => v !== '' && v != null)).map(r => r.map(v => cellText({ value: v })))));
             } catch (e) { console.warn('[Central] Lector rápido falló; se usa ExcelJS', e.message); }
         }
         if (typeof ExcelJS === 'undefined') throw new Error('La librería de Excel no cargó; usa un archivo CSV o revisa la conexión.');
         const wb = new ExcelJS.Workbook();
         await wb.xlsx.load(await file.arrayBuffer());
+        // Varias hojas con los mismos encabezados (el sistema parte la data larga en hojas): se juntan todas
+        const grids = []; wb.eachSheet(ws => { const g = []; ws.eachRow({ includeEmpty: false }, row => { const vals = []; row.eachCell({ includeEmpty: true }, (cell, c) => { vals[c - 1] = cellText(cell); }); g.push(vals); }); if (g.length) grids.push(g); });
+        if (grids.length > 1) return joinSheets(grids);
         let best = null;
         wb.eachSheet(ws => { if (!best || ws.rowCount > best.rowCount) best = ws; });   // la hoja con más filas es la data
         if (!best && typeof XL !== 'undefined') {          // archivos que ExcelJS no abre: lector alterno
@@ -103,6 +106,17 @@ const ZoneData = (() => {
             out.push(cur.trim()); rows.push(out);
         }
         return splitHeader(rows);
+    }
+    // La hoja más grande manda; las demás hojas con los mismos encabezados se suman (o sin encabezado y mismo ancho: continuación)
+    function joinSheets(grids) {
+        const P = grids.map(splitHeader), base = P.slice().sort((a, b) => b.rows.length - a.rows.length)[0];
+        const sig = h => h.map(x => norm(x)).join('|'), bs = sig(base.headers);
+        const out = { headers: base.headers, rows: [], sheets: 0 };
+        grids.forEach((g, i) => {
+            if (sig(P[i].headers) === bs) { out.rows = out.rows.concat(P[i].rows); out.sheets++; }
+            else if (P[i] !== base && g.length && g[0].length >= base.headers.length - 1 && !P[i].headers.some(h => base.headers.includes(h)) && /\d/.test(g[0].join(''))) { out.rows = out.rows.concat(g); out.sheets++; }
+        });
+        return out;
     }
     // El encabezado es la primera fila con al menos 3 textos no numéricos
     function splitHeader(grid) {
@@ -159,6 +173,7 @@ const ZoneData = (() => {
     // Cruza la data con las tiendas. Devuelve un snapshot por zona del alcance ({ zona: snap }) y los totales de descarte.
     // Las tiendas se cruzan primero por Shop ID (exacto) y luego por nombre; las de otras zonas se descartan en silencio.
     function build(parsed, map, opts) {
+        detectOrder(parsed, map);
         const { zonas, stores, allStores = State.stores, manualStores = {}, month } = opts;
         const idx = modelIndex();
         const mk0 = () => ({ stores: {}, unmatchedStores: {}, unmatchedRefs: {}, rowsTotal: parsed.rows.length, rowsUsed: 0, rowsOtherBrand: 0, rowsNoOficial: 0, rowsOtherMonth: 0, rowsOtherZone: 0, rowsAcc: 0, maxDate: '', advisors: 0, chainUnits: {}, rowsOffChain: 0, dayRows: {} });
@@ -237,11 +252,22 @@ const ZoneData = (() => {
         });
         return out;
     }
+    // Orden de las fechas en texto del archivo: si alguna trae el segundo número mayor que 12 (9/15/2026), es mes/día/año
+    let dateOrder = 'dmy';
+    function detectOrder(parsed, map) {
+        dateOrder = 'dmy'; let mdy = 0, dmy = 0;
+        [map.uploadDate, map.date].filter(c => c !== undefined).forEach(c => { for (let i = 0; i < parsed.rows.length && mdy + dmy < 300; i++) { const m = String(parsed.rows[i][c] ?? '').trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-]\d{2,4}/); if (!m) continue; if (+m[2] > 12) mdy++; else if (+m[1] > 12) dmy++; } });
+        if (mdy > dmy) dateOrder = 'mdy';
+    }
     function normDate(v) {
         if (!v) return '';
         const s = String(v).trim();
         let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${pad2(+m[2])}-${pad2(+m[3])}`;
-        m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${pad2(+m[2])}-${pad2(+m[1])}`; }
+        m = s.match(/^(\d{4})[\/.](\d{1,2})[\/.](\d{1,2})/); if (m) return `${m[1]}-${pad2(+m[2])}-${pad2(+m[3])}`;
+        m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; const [d, mo] = +m[2] > 12 || (dateOrder === 'mdy' && +m[1] <= 12) ? [+m[2], +m[1]] : [+m[1], +m[2]]; return mo >= 1 && mo <= 12 ? `${y}-${pad2(mo)}-${pad2(d)}` : ''; }   // día/mes/año; si el segundo pasa de 12 es mes/día/año
+        { const MN = { JAN: 1, ENE: 1, FEB: 2, MAR: 3, APR: 4, ABR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, AGO: 8, SEP: 9, SET: 9, OCT: 10, NOV: 11, DEC: 12, DIC: 12 };
+          m = s.toUpperCase().match(/^(\d{1,2})[\s\/.-]+([A-Z]{3})[A-Z]*\.?[\s\/.-]+(\d{4})/); if (m && MN[m[2]]) return `${m[3]}-${pad2(MN[m[2]])}-${pad2(+m[1])}`;
+          m = s.toUpperCase().match(/^([A-Z]{3})[A-Z]*\.?\s+(\d{1,2}),?\s+(\d{4})/); if (m && MN[m[1]]) return `${m[3]}-${pad2(MN[m[1]])}-${pad2(+m[2])}`; }
         if (/^\d{5}$/.test(s)) { const d = new Date(Date.UTC(1899, 11, 30) + (+s) * 86400000); return d.toISOString().slice(0, 10); }   // serial de Excel
         return '';
     }
@@ -362,8 +388,22 @@ const ZoneData = (() => {
         }
         return [...out].sort().reverse();
     }
+    // Diagnóstico de fechas del archivo: filas por mes, rango y filas sin fecha reconocible (con ejemplos)
+    function datesInfo(parsed, map) {
+        detectOrder(parsed, map);
+        const per = {}, bad = {}; let sinFecha = 0, min = '', max = '';
+        const col = map.uploadDate !== undefined ? map.uploadDate : map.date;
+        if (col === undefined) return { per, sinFecha: parsed.rows.length, min, max, ej: [] };
+        parsed.rows.forEach(r => {
+            const raw = String(r[col] ?? '').trim(), d = normDate(raw) || (map.date !== undefined ? normDate(String(r[map.date] ?? '').trim()) : '');
+            if (!d) { sinFecha++; if (Object.keys(bad).length < 3) bad[raw || '(vacía)'] = 1; return; }
+            const m = d.slice(0, 7); per[m] = (per[m] || 0) + 1; if (!min || d < min) min = d; if (d > max) max = d;
+        });
+        return { per, sinFecha, min, max, ej: Object.keys(bad), col: parsed.headers[col] };
+    }
     // Meses que trae un archivo (por la fecha de carga o la de venta) con su última fecha
     function monthsIn(parsed, map) {
+        detectOrder(parsed, map);
         const out = {};
         const col = map.uploadDate !== undefined ? map.uploadDate : map.date; if (col === undefined) return out;
         parsed.rows.forEach(r => { const d = normDate(String(r[col] ?? '').trim()) || (map.date !== undefined ? normDate(String(r[map.date] ?? '').trim()) : ''); if (!d) return; const m = d.slice(0, 7); if (!out[m] || d > out[m]) out[m] = d; });
@@ -516,7 +556,7 @@ const ZoneData = (() => {
         return { lectura: out, recomendaciones: rec };
     }
 
-    return { readFile, guessMapping, build, merge, analyze, save, saveAll, summarize, loadSums, monthsFor, monthsIn, loadMonth, confirmCloud, live, rank, load, loadMany, current, forStore, norm, PRIORITY, matchModelName, parseAdvisor, matchStore, titleCase, foldMerged };
+    return { readFile, guessMapping, build, merge, analyze, save, saveAll, summarize, loadSums, monthsFor, monthsIn, datesInfo, loadMonth, confirmCloud, live, rank, load, loadMany, current, forStore, norm, PRIORITY, matchModelName, parseAdvisor, matchStore, titleCase, foldMerged };
 })();
 
 // ---------------------------------------------------------------------------

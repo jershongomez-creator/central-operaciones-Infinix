@@ -25,7 +25,7 @@ const XL = {
     },
     // Lector rápido de .xlsx grandes (data de cadenas de 100 000+ filas): descomprime por partes y lee fila por fila,
     // sin armar el libro completo en memoria. Solo la hoja más grande. null si el navegador no puede (se usa el lector normal).
-    async fast(file, onProgress) {
+    async fast(file, onProgress, opts = {}) {
         if (typeof DecompressionStream === 'undefined' || typeof TextDecoder === 'undefined') return null;
         const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
         let e = buf.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
@@ -53,7 +53,7 @@ const XL = {
         const isDateFmt = id => { id = +id; if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58)) return true; const c = fmts[id]; return !!c && /[dmyhs]/i.test(c.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '')); };
         const xfs = ((sty.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/) || [''])[0].match(/<xf\b[^>]*>/g) || []).map(x => isDateFmt((x.match(/numFmtId="(\d+)"/) || [0, 0])[1]));
         const colIx = r => { let n = 0; for (let i = 0; i < r.length; i++) { const c = r.charCodeAt(i); if (c < 65) break; n = n * 26 + (c - 64); } return n - 1; };
-        const rows = [], en = sheets[0], dec = new TextDecoder();
+        const dec = new TextDecoder();
         const CELL = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
         const rowOf = xml => {
             const out = []; let m, k = 0; CELL.lastIndex = 0;
@@ -73,8 +73,15 @@ const XL = {
             for (let i = 0; i < out.length; i++) if (out[i] === undefined) out[i] = '';
             return out;
         };
-        const reader = stream(ents[en]).getReader(); let rest = '', done = 0, last = 0;
         const ROW = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
+        // Por defecto la hoja más grande; con opts.all, todas (archivos que el sistema parte en varias hojas)
+        const wbx = await text(ents['xl/workbook.xml']).catch(() => ''), names = [...wbx.matchAll(/<sheet\b[^>]*name="([^"]*)"/g)].map(m => ent(m[1]));
+        const num = k => +(k.match(/(\d+)\.xml$/i) || [0, 0])[1];
+        const list = opts.all ? sheets.slice().sort((a, b) => num(a) - num(b)) : [sheets[0]], totU = sum(list.map(k => ents[k].usize || 0));
+        const outS = []; let done = 0, last = 0;
+        for (const en of list) {
+        const rows = [], dec = new TextDecoder();
+        const reader = stream(ents[en]).getReader(); let rest = '';
         for (; ;) {
             const { done: fin, value } = await reader.read();
             const chunk = fin ? dec.decode() : dec.decode(value, { stream: true });
@@ -84,11 +91,12 @@ const XL = {
             const part = s.slice(0, cut); rest = s.slice(cut);
             ROW.lastIndex = 0; let m;
             while ((m = ROW.exec(part))) { const rn = (m[1].match(/\br="(\d+)"/) || [])[1], cells = m[2] ? rowOf(m[2]) : []; if (rn) rows[+rn - 1] = cells; else rows.push(cells); }
-            if (onProgress && ents[en].usize && done - last > 4e6) { last = done; onProgress(Math.min(99, Math.round(done / ents[en].usize * 100))); await new Promise(r => setTimeout(r, 0)); }
+            if (onProgress && totU && done - last > 4e6) { last = done; onProgress(Math.min(99, Math.round(done / totU * 100))); await new Promise(r => setTimeout(r, 0)); }
             if (fin) break;
         }
-        const wbx = await text(ents['xl/workbook.xml']).catch(() => ''), nm = (wbx.match(/<sheet\b[^>]*name="([^"]*)"/) || [])[1];
-        return [{ name: nm ? ent(nm) : 'Hoja1', rows: Array.from(rows, r => r || []) }];
+        outS.push({ name: names[num(en) - 1] || names[0] || 'Hoja' + num(en), rows: Array.from(rows, r => r || []) });
+        }
+        return outS;
     },
     serial: v => typeof v === 'number' && v > 20000 && v < 80000 ? new Date(Math.round((v - 25569) * 864e5)) : v,
     async sheets(file, onProgress) {

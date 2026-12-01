@@ -311,6 +311,11 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - **Directorio de cédulas**: acepta la malla de diciembre con "NOMBRE DCR CON CEDULA" y "CODIGO DCR" (se guarda el usuario DCR de cada asesor).
 - **Data real por semana**: el botón de una semana guarda TODO el archivo en esa semana, diga lo que diga su nombre o sus fechas (se avisa qué fechas traía; "Guardar por fechas" lo reparte). Mes libre (también del año pasado). En 📊 Share real: selector de mes, semana a semana con los dos meses anteriores y columna "Año ant." (la misma semana del año pasado, si se cargó).
 
+## 5u. Novedades v1.23.1
+- **Historial con varias hojas**: cuando el sistema parte la data larga en varias hojas del mismo Excel, ahora se leen y se juntan todas las hojas con los mismos encabezados (antes solo se leía la hoja más grande). También aplica a la data plana del Análisis de zona.
+- **Fechas en texto**: se reconocen día/mes/año, mes/día/año (la app detecta el orden por archivo), año/mes/día y con el mes en letras (03-Nov-2025, Nov 3, 2025).
+- **Diagnóstico** en el Historial: hojas leídas, rango de fechas, filas por mes y filas sin fecha reconocible con ejemplos.
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).

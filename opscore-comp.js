@@ -117,8 +117,8 @@ async function bindHistUpload(root) {
             try {
                 const parsed = await ZoneData.readFile(f), map = ZoneData.guessMapping(parsed.headers);
                 if (map.store === undefined || map.ref === undefined) throw new Error('no encontré las columnas de tienda y referencia');
-                const MS = ZoneData.monthsIn(parsed, map), ms = Object.keys(MS).filter(m => m < curM).sort();
-                log[log.length - 1] = `📄 <b>${esc(f.name)}</b>: ${parsed.rows.length} filas · ${ms.length ? ms.map(zcMes).join(', ') : 'sin meses anteriores'}${Object.keys(MS).includes(curM) ? ` (${esc(mesLargo(curM))} se carga en el Análisis de zona)` : ''}`; paint();
+                const MS = ZoneData.monthsIn(parsed, map), ms = Object.keys(MS).filter(m => m < curM).sort(), DI = ZoneData.datesInfo(parsed, map);
+                log[log.length - 1] = `📄 <b>${esc(f.name)}</b>: ${parsed.rows.length} filas${parsed.sheets > 1 ? ` en ${parsed.sheets} hojas` : ''} · fechas (${esc(DI.col || '—')}) del ${esc(DI.min || '—')} al ${esc(DI.max || '—')} · ${Object.entries(DI.per).sort().map(([m, n]) => `${zcMes(m)}: ${n}`).join(' · ')}${DI.sinFecha ? ` · <b class="r">${DI.sinFecha} filas sin fecha reconocible</b> (ej.: ${DI.ej.map(esc).join(', ')})` : ''}${Object.keys(MS).includes(curM) ? ` · ${esc(mesLargo(curM))} se carga en el Análisis de zona` : ''}`; paint();
                 for (const m of ms) {
                     const r = ZoneData.build(parsed, map, { zonas, stores: scopedStores(), month: m });
                     Object.values(r.snaps).forEach(sn => { sn.corte = r.tot.maxDate || MS[m]; sn.fileName = f.name; sn.uploadedBy = me.nombre; sn.uploadedById = me.userId; sn.hist = true; });
