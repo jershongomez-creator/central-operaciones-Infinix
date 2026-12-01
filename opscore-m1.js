@@ -55,7 +55,9 @@ registerModule('m1', (() => {
     function render(view) {
         const st = currentStore();
         if (!st) { view.innerHTML = '<div class="card">Sesión de tienda no válida.</div>'; return; }
-        fecha = todayStr();
+        // Antes de las 5 a.m. el cierre que falta es el de ayer (asesores que cierran pasada la medianoche)
+        const ayer = addDays(todayStr(), -1);
+        fecha = new Date().getHours() < 5 && st.lastClosure !== ayer && st.lastClosure !== todayStr() ? ayer : todayStr();
         const hc = st.hc || {}, metas = st.metas || {}, metasAcc = st.metasAcc || {}, metasComp = st.metasComp || {};
         const tgt = v => int(v) ? `<b class="tgt">${int(v)}</b>` : '<span class="mute">—</span>';
         const refOn = new Set(storeRefs(st).map(m => m.key)), accOn = new Set(storeAccs(st).map(a => a.key));
@@ -108,7 +110,8 @@ registerModule('m1', (() => {
                 ${BRANDS.map(b => `<tr class="${b === 'INFINIX' ? 'row-own' : ''}"><td><span class="dot" style="background:${BRAND_COLORS[b]}"></span><b>${b}</b></td><td class="c">${int(hc[b]) || '—'}</td><td class="c">${tgt(b === 'INFINIX' ? storeMetaMes(st) : metasComp[b])}</td><td>${stepper('m1-c-' + b, 0, b === 'INFINIX')}</td></tr>`).join('')}
             </tbody></table>
         </details>
-        ${actionBarHTML()}`;
+        ${actionBarHTML()}
+        <div id="m1-sync" class="m1-sync" hidden></div>`;
 
         // Eventos
         view.addEventListener('click', e => {
@@ -163,6 +166,7 @@ registerModule('m1', (() => {
     }
 
     async function load() {                 // trae los cierres del mes/semana y precarga el día si ya existe
+        { const sb = $('#m1-sync'); if (sb) sb.hidden = true; }
         const st = currentStore(); if (!st) return;
         closures = await fetchStoreClosures(st.id, fecha);
         if (!$('#m1-fecha')) return;
@@ -307,7 +311,26 @@ registerModule('m1', (() => {
             const upd = { inventario: doc.inventario, invAcc: doc.invAcc, lastClosure: fecha };
             Object.assign(st, upd); saving.push(Data.set(COL.stores, st.id, upd, true));
         }
-        return (await Promise.all(saving))[0];
+        const r = (await Promise.all(saving))[0];
+        paintSync(r, doc);
+        return r;
+    }
+    // Estado del cierre en la nube: verde cuando el servidor lo confirma; si la red está lenta queda en la cola y se reintenta solo
+    async function paintSync(r, doc) {
+        const box = $('#m1-sync'); if (!box) return;
+        const lbl = doc.semana ? `semana del ${int(doc.semana.desde.slice(8))} al ${int(doc.semana.hasta.slice(8))}` : `del ${int(doc.fecha.slice(8))} de ${MESES[+doc.fecha.slice(5, 7) - 1]}`;
+        const ok = () => { box.className = 'm1-sync ok'; box.innerHTML = `✅ Cierre ${esc(lbl)} guardado en la nube · ${new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}. Ya lo ven tus líderes.`; box.hidden = false; };
+        if (r && r.synced) return ok();
+        if (!Data.hasCloud()) { box.className = 'm1-sync ok'; box.innerHTML = `✅ Cierre ${esc(lbl)} guardado en este equipo (modo local).`; box.hidden = false; return; }
+        box.className = 'm1-sync wait'; box.hidden = false;
+        box.innerHTML = `⏳ El cierre ${esc(lbl)} quedó en el teléfono y se está subiendo a la nube (señal lenta). <b>No cierres la app</b> hasta ver el ✅.${r && r.error ? ` <small>(${esc(r.error)})</small>` : ''} <button type="button" class="btn btn-sm" id="m1-retry">🔄 Reintentar</button>`;
+        const tryNow = async () => { try { await Data.flush(); } catch (e) { } return Data.hasCloud() ? Data.serverGet(COL.closures, doc.id).then(d => !!d && (d.updatedAt || 0) >= doc.updatedAt).catch(() => false) : false; };
+        $('#m1-retry', box).onclick = async e => { busy(e.currentTarget, true); if (await tryNow()) { ok(); toast('Cierre confirmado en la nube ✔', 'ok'); } else { const b = $('#m1-retry'); if (b) busy(b, false); toast('Aún sin conexión con la nube. Se reintenta solo.', 'warn'); } };
+        for (let i = 0; i < 20; i++) {
+            await new Promise(res => setTimeout(res, 9000));
+            if (!box.isConnected || !box.classList.contains('wait')) return;
+            if (await tryNow()) { ok(); toast('Cierre confirmado en la nube ✔', 'ok'); return; }
+        }
     }
 
     // Cambios hechos por el supervisor, formador o coordinador (retiros, traslados) se ven al instante en la tienda

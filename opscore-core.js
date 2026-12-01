@@ -170,22 +170,36 @@ const Data = (() => {
     const NOLOCAL = new Set(['zone_data', 'eval_data', 'zone_reports']);
     const memC = {};
     const heavyCol = col => !!db && NOLOCAL.has(col);
-    const readCache = col => { if (heavyCol(col)) return { ...(memC[col] || {}) }; try { return JSON.parse(localStorage.getItem(ck(col))) || {}; } catch (e) { return {}; } };
+    // Copia en memoria de cada colección: se lee del teléfono una sola vez y se guarda en él de a poco (no en cada cambio).
+    // Antes cada cambio de una tienda volvía a leer y escribir varios MB del almacenamiento y la app se quedaba "pensando".
+    const memL = {}, dirty = new Set(); let saveT = null;
+    const readCache = col => {
+        if (heavyCol(col)) return { ...(memC[col] || {}) };
+        if (!memL[col]) { try { memL[col] = JSON.parse(localStorage.getItem(ck(col))) || {}; } catch (e) { memL[col] = {}; } }
+        return { ...memL[col] };
+    };
     // Lo local que pasa de ~70 días no hace falta en el teléfono (la nube lo conserva)
     const prune = map => { const lim = Date.now() - 70 * 864e5, out = {}; Object.entries(map).forEach(([k, d]) => { const t = d && (d.updatedAt || d.createdAt || (d.fecha ? Date.parse(d.fecha) : 0)); if (!t || t >= lim) out[k] = d; }); return out; };
+    const persistNow = () => {
+        clearTimeout(saveT); saveT = null;
+        dirty.forEach(col => {
+            const map = memL[col] || {};
+            try { localStorage.setItem(ck(col), JSON.stringify(map)); }
+            catch (e) { freeSpace(); try { memL[col] = prune(map); localStorage.setItem(ck(col), JSON.stringify(memL[col])); } catch (e2) { console.warn('[Central] caché local lleno', e2); } }
+        });
+        dirty.clear();
+    };
     const writeCache = (col, map) => {
         if (heavyCol(col)) { memC[col] = map; return; }
-        try { localStorage.setItem(ck(col), JSON.stringify(map)); }
-        catch (e) {
-            freeSpace();
-            try { localStorage.setItem(ck(col), JSON.stringify(prune(map))); } catch (e2) { console.warn('[Central] caché local lleno', e2); }
-        }
+        memL[col] = map; dirty.add(col);
+        if (!saveT) saveT = setTimeout(persistNow, 1200);
     };
+    try { addEventListener('pagehide', persistNow); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistNow(); }); } catch (e) { }
     // Libera el almacenamiento del navegador: borra las copias locales de colecciones pesadas de versiones anteriores
     function freeSpace() {
         try {
             NOLOCAL.forEach(c => localStorage.removeItem(ck(c)));
-            ['daily_closures', 'work_plans', 'visit_reports'].forEach(c => { const raw = localStorage.getItem(ck(c)); if (raw && raw.length > 400000) localStorage.setItem(ck(c), JSON.stringify(prune(JSON.parse(raw)))); });
+            ['daily_closures', 'work_plans', 'visit_reports'].forEach(c => { const raw = localStorage.getItem(ck(c)); if (raw && raw.length > 400000) { const pr = prune(memL[c] || JSON.parse(raw)); memL[c] = pr; localStorage.setItem(ck(c), JSON.stringify(pr)); } });
             const q = JSON.parse(localStorage.getItem('opscore_pending') || '[]'); const q2 = q.filter(o => !NOLOCAL.has(o.col)); if (q2.length !== q.length) localStorage.setItem('opscore_pending', JSON.stringify(q2));
         } catch (e) { /* nada que liberar */ }
     }
@@ -274,7 +288,7 @@ const Data = (() => {
         const payload = JSON.parse(JSON.stringify(data)); delete payload.id;       // Firestore no admite valores undefined
         if (db) {
             try { await withTimeout(db.collection(col).doc(id).set(payload, { merge }), NOLOCAL.has(col)); setOnline(true); return { synced: true }; }
-            catch (e) { const bad = e && /invalid-argument|resource-exhausted|too large|exceeds/i.test((e.code || '') + ' ' + (e.message || '')); if (!bad) setOnline(false, e); if (!denied) return { synced: false, error: bad ? (e.code || e.message) : '' }; }      // Firebase ya lo tiene en su cola y lo sube solo
+            catch (e) { const bad = e && /invalid-argument|resource-exhausted|too large|exceeds/i.test((e.code || '') + ' ' + (e.message || '')); if (!bad) setOnline(false, e); if (bad) return { synced: false, error: e.code || e.message }; if (!denied && NOLOCAL.has(col)) return { synced: false, error: '' }; retryLater(); }      // sin respuesta: además de la cola de Firebase, queda en la cola de la app (se reenvía sola)      // Firebase ya lo tiene en su cola y lo sube solo
         }
         const q = readQueue().filter(p => !(p.col === col && p.id === id && p.op === 'set' && !merge));
         q.push({ op: 'set', col, id, data: payload, merge: !!merge }); writeQueue(q);
@@ -306,7 +320,7 @@ const Data = (() => {
         });
         if (db) {
             try { await commit(clean); setOnline(true); return { synced: true }; }
-            catch (e) { const bad = e && /invalid-argument|resource-exhausted|too large|exceeds/i.test((e.code || '') + ' ' + (e.message || '')); if (!bad) setOnline(false, e); if (!denied) return { synced: false, error: bad ? (e.code || e.message) : '' }; }
+            catch (e) { const bad = e && /invalid-argument|resource-exhausted|too large|exceeds/i.test((e.code || '') + ' ' + (e.message || '')); if (!bad) setOnline(false, e); if (bad) return { synced: false, error: e.code || e.message }; if (!denied && clean.some(o => NOLOCAL.has(o.col))) return { synced: false, error: '' }; retryLater(); }      // sin respuesta: además de la cola de Firebase, queda en la cola de la app (se reenvía sola)
         }
         writeQueue(readQueue().concat(clean));
         return { synced: false };
@@ -316,12 +330,16 @@ const Data = (() => {
         const cache = readCache(col); delete cache[id]; writeCache(col, cache);
         if (db) {
             try { await withTimeout(db.collection(col).doc(id).delete()); setOnline(true); return { synced: true }; }
-            catch (e) { const bad = e && /invalid-argument|resource-exhausted|too large|exceeds/i.test((e.code || '') + ' ' + (e.message || '')); if (!bad) setOnline(false, e); if (!denied) return { synced: false, error: bad ? (e.code || e.message) : '' }; }
+            catch (e) { const bad = e && /invalid-argument|resource-exhausted|too large|exceeds/i.test((e.code || '') + ' ' + (e.message || '')); if (!bad) setOnline(false, e); if (bad) return { synced: false, error: e.code || e.message }; if (!denied && NOLOCAL.has(col)) return { synced: false, error: '' }; retryLater(); }      // sin respuesta: además de la cola de Firebase, queda en la cola de la app (se reenvía sola)
         }
         const q = readQueue(); q.push({ op: 'del', col, id }); writeQueue(q);
         return { synced: false };
     }
 
+    // Reintento automático de lo que quedó en la cola (cierres, tiendas…) mientras la app siga abierta
+    let retryT = null;
+    const retryLater = () => { if (!retryT) retryT = setTimeout(() => { retryT = null; flush().then(() => { if (readQueue().length) retryLater(); }); }, 20000); };
+    const pending = () => readQueue().length;
     let flushing = false;
     async function flush() {                // reenvía lo pendiente, por lotes; al primer fallo se detiene
         if (!db || flushing) return;
@@ -357,7 +375,8 @@ const Data = (() => {
                 pend.forEach(id => { if (old[id]) cache[id] = old[id]; });
                 snap.docs.forEach(d => { cache[d.id] = { ...d.data(), id: d.id }; });
                 writeCache(col, cache); setOnline(true);
-                cb(Object.values(cache));
+                let changed = null; try { changed = snap.docChanges().map(c => c.doc.id); } catch (e) { }
+                cb(Object.values(cache), changed);
             }, err => console.warn('[Central] watch', col, err.code || err.message));
         } catch (e) { return () => { }; }
     }
@@ -419,6 +438,9 @@ const Data = (() => {
     return {
         init, fetch, list, get, set, del, batch, flush, watch, watchQuery, serverGet, setRaw, persisted: () => persisted, online: () => online, listRaw, getRaw, delRaw, hasCloud: () => !!db, denied: () => denied,
         local: col => Object.values(readCache(col)),
+        pending, retryLater,
+        dropLocal: () => { Object.keys(memL).forEach(k => delete memL[k]); dirty.clear(); clearTimeout(saveT); saveT = null; },
+        persistNow,
         seedLocal: (col, docs) => { const c = readCache(col); docs.forEach(d => { if (!c[d.id]) c[d.id] = d; }); writeCache(col, c); },
         onStatus: fn => { listeners.push(fn); if (online !== null) fn(online); },
         pending: () => readQueue().length
@@ -643,10 +665,11 @@ async function boot() {
     });
 
     // 1) Respaldo local inmediato (la app abre aunque no haya red)
+    purgeSeeds();
     Data.seedLocal(COL.zones, INITIAL_ZONES_SEED);
     Data.seedLocal(COL.stores, INITIAL_STORES_SEED);                 // aditiva: agrega las tiendas de la semilla que falten
     Data.seedLocal(COL.staff, staffSeedDocs());
-    State.stores = officialStores(Data.local(COL.stores)); State.zones = liveDocs(Data.local(COL.zones)); State.staff = Data.local(COL.staff);
+    State.stores = officialStores(Data.local(COL.stores)); State.zones = liveDocs(Data.local(COL.zones)).filter(regionActive); State.staff = activeStaff(Data.local(COL.staff));
     try { State.session = JSON.parse(localStorage.getItem('opscore_session')); } catch (e) { State.session = null; }
     renderLogin();
     if (State.session && (State.session.type === 'staff' || storeById(State.session.storeId))) enterApp();
@@ -680,9 +703,12 @@ async function boot() {
     // Hasta tener la versión de la nube no se editan tiendas ni asesores (se reintenta sola)
     State.cloudReady = !Data.hasCloud() || st.fromServer;
     if (!State.cloudReady) waitCloud();
-    Data.watch(COL.stores, docs => { if (!State.cloudReady) cloudOk(); applyCollections({ stores: docs }); });
-    Data.watch(COL.zones, docs => applyCollections({ zones: docs }));
-    Data.watch(COL.staff, docs => applyCollections({ staff: docs }));
+    // Tiempo real con pausa corta: diez cambios seguidos (p. ej. una carga de target) se pintan una sola vez
+    const debWatch = (key, ms) => { let t = null, last = null, ids = new Set(), all = false; return (docs, ch) => { last = docs; if (ch) ch.forEach(i => ids.add(i)); else all = true; clearTimeout(t); t = setTimeout(() => { const c = all ? null : [...ids]; ids = new Set(); all = false; if (key === 'stores' && !State.cloudReady) cloudOk(); applyCollections({ [key]: last }, c); }, ms); }; };
+    Data.watch(COL.stores, debWatch('stores', 350));
+    Data.watch(COL.zones, debWatch('zones', 350));
+    Data.watch(COL.staff, debWatch('staff', 350));
+    purgeRegionales();
     Data.flush();
     startLive();
     if (State.session && typeof ZoneData !== 'undefined') { const zs = State.session.type === 'store' ? [(currentStore() || {}).zona] : scopedZones(); ZoneData.loadMany(zs.filter(Boolean), todayStr().slice(0, 7)).catch(() => { }); if (State.session.type === 'staff' && typeof Evals !== 'undefined') Evals.load(zs.filter(Boolean), todayStr().slice(0, 7)).catch(() => { }); }
@@ -692,6 +718,38 @@ async function boot() {
         toast('Datos de demostración cargados. Se restauran de cero en Gestión › Configuración.', 'info', 6000);
         if (State.session && State.tab) navigate(State.tab);
     }
+}
+
+// ---------- Depuración de regionales (solo Antioquia y Suroccidente) ----------
+function purgeSeeds() {
+    const cut = (arr, keep) => { for (let i = arr.length - 1; i >= 0; i--) if (!regionActive(arr[i])) { const [x] = arr.splice(i, 1); if (keep && x) keep.push({ id: x.id, tienda: x.tienda, usuario: x.usuario, shopId: x.shopId, zona: x.zona, logoKey: x.logoKey }); } };
+    if (typeof INITIAL_STORES_SEED !== 'undefined') cut(INITIAL_STORES_SEED, INACTIVE_STORES.length ? null : INACTIVE_STORES);
+    if (typeof INITIAL_ZONES_SEED !== 'undefined') cut(INITIAL_ZONES_SEED);
+}
+// Una sola vez (la hace el primer líder que entra con nube): borra de la nube tiendas, zonas, usuarios y data plana de las
+// regionales que ya no se trabajan. El historial de las zonas activas (cierres, data real, evaluaciones) no se toca.
+async function purgeRegionales(force) {
+    try {
+        const s = State.session;
+        if (!Data.hasCloud() || !State.cloudReady || !s || s.type !== 'staff' || !['admin', 'coordinador', 'gerente'].includes(s.rol)) return null;
+        const done = await Data.get(COL.config, 'purge');
+        if (!force && done && done.version === PURGE_VERSION) return null;
+        const ops = [], n = { tiendas: 0, zonas: 0, usuarios: 0, data: 0 };
+        const [st, zn, sf] = await Promise.all([Data.fetch(COL.stores), Data.fetch(COL.zones), Data.fetch(COL.staff)]);
+        if (!st.fromServer || !zn.fromServer || !sf.fromServer) return null;
+        st.docs.filter(d => !regionActive(d)).forEach(d => { ops.push({ op: 'del', col: COL.stores, id: d.id }); n.tiendas++; });
+        zn.docs.filter(d => !regionActive(d)).forEach(d => { ops.push({ op: 'del', col: COL.zones, id: d.id }); n.zonas++; });
+        sf.docs.filter(d => !d.base && d.zona && !regionActive(d)).forEach(d => { ops.push({ op: 'del', col: COL.staff, id: d.id }); n.usuarios++; });
+        const zonas = [...new Set(INACTIVE_ZONES.concat(st.docs.filter(d => !regionActive(d)).map(d => d.zona)).filter(Boolean))];
+        for (let i = 0; i < zonas.length; i += 10) {
+            const heads = await Data.listRaw(COL.zoneData, [['zona', 'in', zonas.slice(i, i + 10)]]).catch(() => []);
+            heads.filter(h => h.kind !== 'real').forEach(h => { ops.push({ op: 'del', col: COL.zoneData, id: h.id }); n.data++; for (let k = 0; k < (h.parts || 0); k++) ops.push({ op: 'del', col: COL.zoneData, id: `${h.id}__p${k}` }); });
+        }
+        ops.push({ op: 'set', col: COL.config, id: 'purge', data: { version: PURGE_VERSION, at: Date.now(), by: s.nombre || '', ...n }, merge: false });
+        const r = await Data.batch(ops);
+        if (r && r.synced && (n.tiendas || n.zonas || n.usuarios)) toast(`Depuración: se quitaron ${n.tiendas} tiendas, ${n.zonas} zonas y ${n.usuarios} usuarios de Centro y Costa`, 'info', 6000);
+        return n;
+    } catch (e) { console.warn('[Central] depuración', e); return null; }
 }
 
 // ---------- Una sola versión de los datos para todos -----------------------------------
@@ -724,12 +782,15 @@ const canWrite = () => {
 // Eliminar = marcar como eliminada (no se borra el documento): así la siembra de la data base no la vuelve a crear
 // al abrir la app, y se puede restaurar desde Gestión. Las eliminadas no aparecen en ninguna parte.
 const liveDocs = arr => (arr || []).filter(d => !d.deleted);
-const officialStores = arr => { State.storesDeleted = (arr || []).filter(s => s.deleted); return liveDocs(arr).filter(s => normLogoKey(s.logoKey) !== 'otro'); };
+const officialStores = arr => { State.storesDeleted = (arr || []).filter(s => s.deleted && regionActive(s)); return liveDocs(arr).filter(s => normLogoKey(s.logoKey) !== 'otro' && regionActive(s)); };
+const activeStaff = arr => (arr || []).filter(u => u.base || ['admin', 'gerente'].includes(u.rol) && !u.zona || regionActive(u));
 // Actualización de la data base del mes (targets, HC, KPI de comisión, asesores, inventario): se aplica una sola vez por versión
 // de semilla. Quita la data de demostración y respeta lo que es propio de cada tienda (asesores retirados, foco, contraseña).
 // Quién edita qué: target, HC y parámetros de tienda = coordinador (y gerente/admin); supervisor y formador = asesores
 const esLunes = () => !!window.__fakeMonday || parseD(todayStr()).getDay() === 1;
-const lunesAbierto = st => esLunes() && (st && st.lunesEdit) !== todayStr();
+// HC e inventario de la tienda: se abren los lunes y, a inicio de mes, del 1 al 5 (una vez por día)
+const lunesAbierto = st => (esLunes() || inReminderWindow()) && (st && st.lunesEdit) !== todayStr();
+const mesAbierto = () => !esLunes() && inReminderWindow();
 const canTarget = () => !!(State.session && ['coordinador', 'gerente', 'admin'].includes(State.session.rol));
 // Ajustes manuales: lo que el staff corrige a mano queda marcado y ninguna carga automática lo pisa
 const MANUAL_KEYS = ['asesores', 'hc', 'metas', 'metaMes', 'metasComp', 'metasAcc', 'metasAsesor', 'kpi'];
@@ -813,10 +874,10 @@ async function applySeedUpgrade(cfgSeed, docs) {
     } catch (e) { console.warn('seed upgrade', e); }
 }
 
-function applyCollections(part) {
+function applyCollections(part, changed) {
     if (part.stores) State.stores = officialStores(part.stores);
-    if (part.zones) State.zones = liveDocs(part.zones);
-    if (part.staff) State.staff = part.staff;
+    if (part.zones) State.zones = liveDocs(part.zones).filter(regionActive);
+    if (part.staff) State.staff = activeStaff(part.staff);
     // Sesión de un usuario eliminado por el Coordinador/Admin: se cierra sola
     const s = State.session;
     if (s && s.type === 'staff' && part.staff && !State.staff.some(u => u.id === s.userId)) { toast('Tu usuario fue retirado. Vuelve a registrarte si corresponde.', 'warn'); logout(); return; }
@@ -824,6 +885,11 @@ function applyCollections(part) {
     // Permisos extra (p. ej. Evaluaciones para un supervisor): el menú se actualiza solo, sin volver a entrar
     if (s && s.type === 'staff' && part.staff && State.navSig && State.navSig !== userModules().join()) { enterApp(); toast('Tu menú se actualizó con los permisos que te asignaron.', 'info'); return; }
     if (!State.session) { refreshLoginLists(); return; }
+    // Un cambio en una tienda que no es de mi alcance (otra zona) no vuelve a pintar mi pantalla
+    if (part.stores && changed && changed.length && !part.zones && !part.staff) {
+        const mine = s.type === 'store' ? changed.includes(s.storeId) : changed.some(id => { const st = storeById(id); return !!st && inScope(st.zona); });
+        if (!mine) return;
+    }
     renderHeader();
     const mod = Modules[State.tab];
     if (mod && mod.onData && !$('#modal-root').children.length) mod.onData(part);
@@ -1101,6 +1167,7 @@ function enterApp() {
     startLive.key = ''; startLive();
     const st = currentStore();
     if (st && !st.isConfigured) openStoreSettings(st.id, { onboarding: true });
+    setTimeout(() => purgeRegionales(), 4000);
 }
 
 // ---------- Estado de la nube y reparación ------------------------------------------
@@ -1130,7 +1197,7 @@ function openCloudStatus() {
 }
 async function repairApp() {
     try { await Data.flush(); } catch (e) { }
-    try { Object.keys(localStorage).filter(k => k.startsWith('opscore_c_')).forEach(k => localStorage.removeItem(k)); } catch (e) { }
+    try { Data.dropLocal(); Object.keys(localStorage).filter(k => k.startsWith('opscore_c_')).forEach(k => localStorage.removeItem(k)); } catch (e) { }
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('infinix-opscore')).map(k => caches.delete(k))); } } catch (e) { }
     try { if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } } catch (e) { }
     try { if (typeof firebase !== 'undefined' && firebase.apps.length) { const db = firebase.firestore(); await db.terminate(); await db.clearPersistence(); } } catch (e) { console.warn('reparar', e); }
@@ -1183,12 +1250,29 @@ function pendingTargetStores() {
 }
 // Recordatorios de la app: cada uno dice si aplica hoy, su texto, su botón y su notificación del teléfono (una vez al día).
 // Las notificaciones salen cuando la app está abierta o se abre ese día (sin servidor de notificaciones).
+const monthStart = () => todayStr().slice(0, 7) + '-01';
+const prevMonthName = () => { const d = parseD(monthStart()); d.setMonth(d.getMonth() - 1); return MESES[d.getMonth()]; };
+// Del 1 al 5: lo que le falta a la tienda del mes (cargas administrativas, HC e inventario)
+function inicioMesPend(st) {
+    if (!st || !inReminderWindow()) return [];
+    const out = [];
+    if (typeof admPendientes === 'function') admPendientes(st).forEach(x => out.push({ k: 'adm', txt: x }));
+    if ((st.invAt || '') < monthStart()) out.push({ k: 'hcinv', txt: 'HC e inventario del mes' });
+    return out;
+}
+// repeat: horas entre una notificación y la siguiente (del 1 al 5 se insiste varias veces al día)
 const REMINDERS = [
-    {   id: 'target', when: () => inReminderWindow() && pendingTargetStores().length > 0,
-        text: () => { const P = pendingTargetStores(), tot = scopedStoresAll().filter(chainOn).length; return `📅 Del 1 al 5: carga el <b>target y el HC de ${esc(mesLargo(todayStr().slice(0, 7)))}</b>. Faltan <b>${P.length}</b> de ${tot} PDV.`; },
+    {   id: 'target', repeat: 3, when: () => inReminderWindow() && pendingTargetStores().length > 0,
+        text: () => { const P = pendingTargetStores(), tot = scopedStoresAll().filter(chainOn).length; return `📅 Del 1 al 5: carga el <b>target y el HC de ${esc(mesLargo(todayStr().slice(0, 7)))}</b>. Faltan <b>${P.length}</b> de ${tot} PDV. Mientras tanto se trabaja con el target de ${esc(prevMonthName())}.`; },
         btn: 'Ver pendientes', go: () => { State.adminPend = true; navigate('admin'); },
         note: () => { const P = pendingTargetStores(); return `Faltan ${P.length} PDV por cargar target y HC: ${P.slice(0, 3).map(x => x.tienda).join(', ')}${P.length > 3 ? '…' : ''}`; } },
-    {   id: 'lunes', when: () => { const st = currentStore(); return !!st && lunesAbierto(st); },
+    {   id: 'tgtprev', when: () => { const st = currentStore(); return !!st && inReminderWindow() && targetPending(st); },
+        text: () => `🎯 Se trabaja con el <b>target de ${esc(prevMonthName())}</b> hasta que carguen el de ${esc(MESES[+todayStr().slice(5, 7) - 1])}.` },
+    {   id: 'hcinv', repeat: 2, when: () => { const st = currentStore(); return !!st && inReminderWindow() && lunesAbierto(st) && (st.invAt || '') < monthStart(); },
+        text: () => `📦 <b>Del 1 al 5:</b> actualiza el <b>HC y el inventario</b> de ${esc(mesLargo(todayStr().slice(0, 7)))} en ⚙️ Ajustes.`,
+        btn: 'Actualizar ⚙️', go: () => openStoreSettings(currentStore().id),
+        note: () => `Inicio de mes: actualiza el HC y el inventario de tu tienda (del 1 al 5).` },
+    {   id: 'lunes', when: () => { const st = currentStore(); return !!st && esLunes() && lunesAbierto(st) && !((st.invAt || '') < monthStart() && inReminderWindow()); },
         text: () => '📦 <b>Hoy es lunes:</b> actualiza el <b>inventario y el HC</b> de tu tienda (se habilita una vez por semana).',
         btn: 'Actualizar ⚙️', go: () => openStoreSettings(currentStore().id),
         note: () => 'Hoy es lunes: actualiza el inventario y el HC de tu tienda en ⚙️ Ajustes.' },
@@ -1196,10 +1280,10 @@ const REMINDERS = [
         text: () => '🌙 <b>Son más de las 8 p.m.:</b> no olvides llenar y guardar tu <b>reporte de cierre de ventas</b> de hoy.',
         btn: 'Llenar cierre', go: () => navigate('m1'),
         note: () => 'Recuerda llenar tu reporte de cierre de ventas de hoy.' },
-    {   id: 'adm', when: () => { const st = currentStore(); return !!st && inReminderWindow() && typeof admPendientes === 'function' && admPendientes(st).length > 0; },
-        text: () => `📁 <b>Del 1 al 5:</b> sube las <b>cargas administrativas de ${esc(mesLargo(todayStr().slice(0, 7)))}</b>. Falta: ${esc(admPendientes(currentStore()).join(', '))}.`,
+    {   id: 'adm', repeat: 2, when: () => { const st = currentStore(); return !!st && inReminderWindow() && typeof admPendientes === 'function' && admPendientes(st).length > 0; },
+        text: () => `📁 <b>Del 1 al 5:</b> sube las <b>cargas administrativas de ${esc(mesLargo(todayStr().slice(0, 7)))}</b> (quedan ${6 - reminderDay()} día${6 - reminderDay() === 1 ? '' : 's'}). Falta: ${esc(admPendientes(currentStore()).join(', '))}.`,
         btn: 'Cargar ahora', go: () => navigate('adm'),
-        note: () => `Cargas administrativas del mes: falta ${admPendientes(currentStore()).join(', ')}.` },
+        note: () => `Cargas administrativas del mes (quedan ${6 - reminderDay()} días): falta ${admPendientes(currentStore()).join(', ')}.` },
     {   id: 'planilla', when: () => { const st = currentStore(); return !!st && (window.__fakeSunday || new Date().getDay() === 0) && new Date().getHours() >= 20 && typeof admPlanSemanaPend === 'function' && admPlanSemanaPend(st); },
         text: () => '🗒️ <b>Es domingo:</b> sube la foto de la <b>planilla física de ventas</b> de esta semana.',
         btn: 'Subir planilla', go: () => navigate('adm'),
@@ -1210,15 +1294,41 @@ function paintReminder() {
     const s = State.session, list = s ? REMINDERS.filter(r => { try { return r.when(); } catch (e) { return false; } }) : [];
     if (!list.length) { ban.hidden = true; ban.innerHTML = ''; return; }
     const canAsk = typeof Notification !== 'undefined' && Notification.permission === 'default';
-    ban.innerHTML = list.map(r => `<div class="mb-row"><span>${r.text()}</span><button class="btn btn-sm" data-mb="${r.id}">${esc(r.btn)}</button></div>`).join('') + (canAsk ? '<div class="mb-row"><button class="btn btn-sm ghost" id="mb-notif">🔔 Activar avisos en este teléfono</button></div>' : '');
+    ban.innerHTML = list.map(r => `<div class="mb-row"><span>${r.text()}</span>${r.btn ? `<button class="btn btn-sm" data-mb="${r.id}">${esc(r.btn)}</button>` : ''}</div>`).join('') + (canAsk ? '<div class="mb-row"><button class="btn btn-sm ghost" id="mb-notif">🔔 Activar avisos en este teléfono</button></div>' : '');
     ban.hidden = false;
     $$('[data-mb]', ban).forEach(b => b.onclick = () => { const r = REMINDERS.find(x => x.id === b.dataset.mb); if (r) r.go(); });
     if ($('#mb-notif', ban)) $('#mb-notif', ban).onclick = async () => { try { await Notification.requestPermission(); } catch (e) { } paintReminder(); };
     list.forEach(r => notifyReminder(r));
+    clearTimeout(paintReminder.t); paintReminder.t = setTimeout(() => inicioMesGate(), 1500);
+}
+// Del 1 al 5, al entrar (y cada 2 horas con la app abierta): ventana que hay que atender o posponer con lo que le falta a la tienda
+function inicioMesGate(force) {
+    const st = currentStore(); if (!st || $('#ini-gate')) return;
+    const P = inicioMesPend(st); if (!P.length) return;
+    const key = 'opscore_inigate_' + st.id; let last = 0;
+    try { last = +sessionStorage.getItem(key) || 0; } catch (e) { }
+    if (!force && Date.now() - last < 2 * 3600e3) return;
+    if ($('#modal-root').children.length) return;           // no interrumpe otra ventana abierta
+    const adm = P.filter(p => p.k === 'adm'), inv = P.some(p => p.k === 'hcinv'), dias = 6 - reminderDay();
+    const canAsk = typeof Notification !== 'undefined' && Notification.permission === 'default';
+    const m = openModal(`<div id="ini-gate"><h3 class="modal-title">📅 Inicio de ${esc(mesLargo(todayStr().slice(0, 7)))}</h3>
+        <p class="mute">Del 1 al 5 de cada mes. ${dias > 0 ? `Quedan <b>${dias} día${dias === 1 ? '' : 's'}</b>.` : ''} Lo que le falta a <b>${esc(st.tienda)}</b>:</p>
+        <ul class="ini-list">${adm.map(p => `<li>📁 ${esc(p.txt)}</li>`).join('')}${inv ? '<li>📦 HC e inventario del mes (⚙️ Ajustes)</li>' : ''}</ul>
+        ${targetPending(st) ? `<p class="hint">🎯 Mientras cargan el target de ${esc(MESES[+todayStr().slice(5, 7) - 1])}, se trabaja con el de ${esc(prevMonthName())}.</p>` : ''}
+        <div class="ini-acts">${adm.length ? '<button class="btn btn-primary" data-ig="adm">📁 Cargar administrativo</button>' : ''}${inv ? '<button class="btn btn-dark" data-ig="inv">📦 Actualizar HC e inventario</button>' : ''}
+        ${canAsk ? '<button class="btn btn-ghost" data-ig="notif">🔔 Activar avisos</button>' : ''}<button class="btn btn-ghost" data-ig="later">Lo hago después</button></div></div>`);
+    const close = () => { try { sessionStorage.setItem(key, String(Date.now())); } catch (e) { } closeModal(m); };
+    $$('[data-ig]', m).forEach(b => b.onclick = async () => {
+        const k = b.dataset.ig;
+        if (k === 'notif') { try { await Notification.requestPermission(); } catch (e) { } b.remove(); paintReminder(); return; }
+        close();
+        if (k === 'adm') navigate('adm'); else if (k === 'inv') openStoreSettings(st.id);
+    });
 }
 async function notifyReminder(r) {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !r || !r.note) return;
-    const key = 'opscore_notif_' + r.id + '_' + todayStr() + '_' + ((State.session && (State.session.userId || State.session.storeId)) || '');
+    const slot = r.repeat ? '_' + Math.floor(new Date().getHours() / r.repeat) : '';       // del 1 al 5 se repite cada pocas horas
+    const key = 'opscore_notif_' + r.id + '_' + todayStr() + slot + '_' + ((State.session && (State.session.userId || State.session.storeId)) || '');
     try { if (localStorage.getItem(key)) return; } catch (e) { }
     const opts = { body: r.note(), icon: 'icon-192.png', badge: 'favicon-64.png', tag: 'rec-' + r.id, data: { url: './index.html' } };
     try {
@@ -1290,7 +1400,7 @@ function openStoreSettings(storeId, opts = {}) {
         <h3 class="modal-title">${opts.onboarding ? 'Configuración inicial de la tienda' : 'Ajustes de tienda'}</h3>
         <p class="mute">${esc(st.tienda)} · ${esc(st.ciudad || '')}. ${opts.onboarding ? 'Se hace una sola vez; después el reporte abre listo para llenar.' : ''}</p>
         ${manualTxt}
-        ${storeUser ? `<div class="manual-note ${mondayOpen ? 'ok' : ''}">${mondayOpen ? '📅 <b>Hoy es lunes:</b> actualiza el <b>HC</b>, los <b>targets de la competencia</b> y el <b>inventario</b> de tu tienda y guarda. Se puede una sola vez por semana.' : `🔒 Target, HC y asesores los ajusta el coordinador. El HC y el inventario se actualizan los lunes${st.lunesEdit ? ` (último: ${esc(fechaLarga(st.lunesEdit))})` : ''}.`}</div>` : ''}
+        ${storeUser ? `<div class="manual-note ${mondayOpen ? 'ok' : ''}">${mondayOpen ? (mesAbierto() ? `📅 <b>Inicio de mes (1 al 5):</b> actualiza el <b>HC</b>, los <b>targets de la competencia</b> y el <b>inventario</b> de ${esc(mesLargo(todayStr().slice(0, 7)))} y guarda.` : '📅 <b>Hoy es lunes:</b> actualiza el <b>HC</b>, los <b>targets de la competencia</b> y el <b>inventario</b> de tu tienda y guarda. Se puede una sola vez por semana.') : `🔒 Target, HC y asesores los ajusta el coordinador. El HC y el inventario se actualizan los lunes${st.lunesEdit ? ` (último: ${esc(fechaLarga(st.lunesEdit))})` : ''}.`}</div>` : ''}
 
         <h4 class="sec">1 · Cadena comercial</h4>
         <div class="row">
@@ -1380,7 +1490,7 @@ function openStoreSettings(storeId, opts = {}) {
             });
             if (Object.keys(upd).length === 1) { closeModal(m); return; }
             await Data.set(COL.stores, st.id, upd, true); Object.assign(st, upd); closeModal(m);
-            toast(mondayOpen ? 'HC, targets de la competencia e inventario actualizados. El próximo cambio se habilita el lunes.' : 'Contraseña actualizada', 'ok', 5000);
+            toast(mondayOpen ? 'HC, targets de la competencia e inventario actualizados.' : 'Contraseña actualizada', 'ok', 5000);
             renderHeader(); if (State.tab) navigate(State.tab); return;
         }
         const rows = $$('#sc-advs [data-row]', m).map(r => ({ n: $('[data-asn]', r).value.trim().replace(/\s+/g, ' '), meta: staffEdit ? $('[data-asm]', r).value.trim() : '' })).filter(x => x.n);

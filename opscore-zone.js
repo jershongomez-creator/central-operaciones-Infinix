@@ -54,6 +54,12 @@ const ZoneData = (() => {
     async function readFile(file) {
         const name = (file.name || '').toLowerCase();
         if (name.endsWith('.csv') || name.endsWith('.txt')) return parseCSV(await file.text());
+        if (typeof XL !== 'undefined' && (file.size || 0) > 2.5e6 && !name.endsWith('.xls')) {          // archivo grande: lector rápido
+            try {
+                const S = await XL.fast(file);
+                if (S && S[0].rows.length) return splitHeader(S[0].rows.filter(r => r.some(x => x !== '' && x != null)).map(r => r.map(v => cellText({ value: v }))));
+            } catch (e) { console.warn('[Central] Lector rápido falló; se usa ExcelJS', e.message); }
+        }
         if (typeof ExcelJS === 'undefined') throw new Error('La librería de Excel no cargó; usa un archivo CSV o revisa la conexión.');
         const wb = new ExcelJS.Workbook();
         await wb.xlsx.load(await file.arrayBuffer());
@@ -127,7 +133,7 @@ const ZoneData = (() => {
     const tokens = s => norm(s).replace(/(TIENDA|ALMACEN|ALMACENES|PDV|PUNTO|DE|LA|EL|LOS|LAS|CC|CENTROCOMERCIAL)/g, ' ').split(' ').filter(Boolean);
     function matchStore(name, stores, manual) {
         const n = norm(name); if (!n) return null;
-        if (manual && manual[n] !== undefined) return manual[n] || null;       // asignación manual (o "ignorar" = '')
+        if (manual && !manual.__noGhost && manual[n] !== undefined) return manual[n] || null;       // asignación manual (o "ignorar" = '')
         let best = null, bestScore = 0;
         stores.forEach(st => {
             const cands = [st.tienda, st.usuario, `${st.cadena || ''} ${st.tienda}`, `${st.cadena || ''} ${st.ciudad || ''}`];
@@ -140,8 +146,13 @@ const ZoneData = (() => {
                 if (sc > bestScore) { bestScore = sc; best = st; }
             });
         });
+        if (bestScore >= 50 && !manual?.__noGhost && typeof INACTIVE_STORES !== 'undefined' && INACTIVE_STORES.length && stores !== INACTIVE_STORES) {
+            const g = matchStore(name, INACTIVE_STORES, { __noGhost: true });          // se parece más a una tienda depurada: no se cruza
+            if (g) { const gs = scoreName(name, g), as = scoreName(name, best); if (gs >= as) return null; }
+        }
         return bestScore >= 50 ? best : null;
     }
+    const scoreName = (name, st) => { const n = norm(name); let b = 0; [st.tienda, st.usuario, `${st.cadena || ''} ${st.tienda}`, `${st.cadena || ''} ${st.ciudad || ''}`].forEach(c => { const cn = norm(c); if (!cn) return; let sc = 0; if (cn === n) sc = 100; else if (n.includes(cn) || cn.includes(n)) sc = 80 + Math.min(cn.length, n.length) / 10; else { const a = new Set(tokens(c)), bb = tokens(name); const hit = bb.filter(t => t.length > 2 && a.has(t)).length; if (hit) sc = 40 + hit * 10 - Math.abs(a.size - bb.length); } if (sc > b) b = sc; }); return b; };
     const titleCase = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase().replace(/(^|\s|\.)([a-záéíóúñ])/g, (m, p, c) => p + c.toUpperCase());
 
     // Construye el snapshot de la zona a partir de la data cruda y el mapeo de columnas
@@ -156,7 +167,7 @@ const ZoneData = (() => {
         const zoneSet = new Set(zonas), scopedNorm = new Set(zonas.map(norm));
         const byShop = {}; allStores.forEach(st => { if (st.shopId) byShop[norm(st.shopId)] = st; });
         // Tiendas inhabilitadas: su venta pasa a la tienda que recibió su target, o se ignora si el target se descontó
-        const off = new Set();
+        const off = new Set(), ghostShop = new Set((typeof INACTIVE_STORES !== 'undefined' ? INACTIVE_STORES : []).map(g => norm(g.shopId || '')).filter(Boolean));
         (State.storesDeleted || []).forEach(st => { if (!st.shopId) return; const d = st.mergedInto && storeById(st.mergedInto); if (d) byShop[norm(st.shopId)] = d; else off.add(norm(st.shopId)); });
         const cache = {};
         parsed.rows.forEach(r => {
@@ -171,6 +182,8 @@ const ZoneData = (() => {
             if ((map.channel !== undefined && /^IR\b/i.test(get('channel'))) || (map.chain !== undefined && get('chain') && !OFFICIAL_ALIAS.test(norm(get('chain'))))) { tot.rowsNoOficial++; return; }
             const sid = get('storeId'), name = get('store'); if (!name && !sid) return;
             if (sid && off.has(norm(sid))) { tot.rowsDisabled = (tot.rowsDisabled || 0) + 1; return; }
+            // Tiendas y zonas de las regionales depuradas (Bogotá, Centro, Costa): otra zona, nunca se cruzan con una tienda activa
+            if ((sid && ghostShop.has(norm(sid))) || (map.zone !== undefined && typeof zonaInactiva === 'function' && zonaInactiva(get('zone')))) { tot.rowsOtherZone++; return; }
             const k = norm(sid) + '|' + norm(name);
             if (!(k in cache)) cache[k] = (sid && byShop[norm(sid)]) || matchStore(name, stores, manualStores) || matchStore(name, allStores, manualStores);
             const st = cache[k] && normLogoKey(cache[k].logoKey) !== 'otro' ? cache[k] : null;

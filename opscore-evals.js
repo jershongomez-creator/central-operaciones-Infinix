@@ -37,6 +37,73 @@ const Evals = (() => {
     // Se enriquece con la malla nacional: su nombre completo queda como alias y su cédula se usa si el asesor no la tiene.
     // opts.retirados = 'AAAA-MM': incluye además a los asesores retirados en ese mes o después (estuvieron en el mes),
     // marcados con retirado: true (evaluaciones iniciales: miden a todos los que estuvieron en el mes).
+    // ---- Directorio nacional de asesores (cédula ↔ nombre completo ↔ PDV) ----
+    // Sale de la malla de promotores (todas las hojas y todas las zonas, no solo las del alcance de quien la sube).
+    // Con él, la data de evaluaciones cruza igual en todas las zonas: el asesor que en la app se llama "JUAN PEREZ" queda
+    // con su cédula y su nombre completo del DCR aunque su tienda nunca haya cargado malla.
+    let DIR = null, dirAt = 0, dirIdx = null;
+    async function loadDir(force) {
+        if (!force && DIR && Date.now() - dirAt < 120000) return DIR;
+        const d = await Data.get(COL.config, 'directorio').catch(() => null);
+        DIR = d && Array.isArray(d.rows) ? d : (DIR || { rows: [] }); dirAt = Date.now(); dirIdx = null; natR = null;
+        return DIR;
+    }
+    function dirIndex() {
+        if (dirIdx) return dirIdx;
+        const byStore = {}, tok = {}; ((DIR && DIR.rows) || []).forEach(r => { if (r.s) (byStore[r.s] = byStore[r.s] || []).push(r); toks(r.n).forEach(t => (tok[t] = tok[t] || []).push(r)); });
+        return (dirIdx = { byStore, tok, all: (DIR && DIR.rows) || [] });
+    }
+    // Lee cualquier hoja con columnas de cédula y nombre (malla de promotores: CÉDULA, NOMBRE DCR, PUNTO DE VENTA, ZONA, CADENA)
+    function parseDir(sheets) {
+        const out = new Map();
+        sheets.forEach((sh, si) => {
+            const rows = sh.rows || [];
+            const hi = rows.slice(0, 15).findIndex(r => (r || []).some(c => /^CEDULA|^DOCUMENTO|^IDENTIFICACION/.test(Match.N(c))) && (r || []).some(c => ['NOMBRE DCR', 'PROMOTOR', 'NOMBRE', 'ASESOR', 'NOMBRE COMPLETO', 'NOMBRE ASESOR'].includes(Match.N(c))));
+            if (hi < 0) return;
+            const H = rows[hi].map(c => Match.N(c)), col = re => H.findIndex(h => re.test(h));
+            const cD = col(/^CEDULA|^DOCUMENTO|^IDENTIFICACION/), cN = H.findIndex(h => ['NOMBRE DCR', 'PROMOTOR', 'NOMBRE', 'ASESOR', 'NOMBRE COMPLETO', 'NOMBRE ASESOR'].includes(h));
+            const cP = col(/^PUNTO DE VENTA|^TIENDA$|^PDV$|^ALMACEN$/), cZ = col(/^ZONA$/), cC = col(/^CADENA$/);
+            for (let i = hi + 1; i < rows.length; i++) {
+                const r = rows[i] || []; let n = String(r[cN] ?? '').trim(); if (!n || /VACANTE|^TOTAL/.test(Match.N(n))) continue;
+                let c = digits(r[cD]), c2 = '';
+                const m = n.match(/^(\d{5,})\s+(.+)$/); if (m) { n = m[2].trim(); c2 = m[1]; }
+                if (c.length < 5) { c = c2; c2 = ''; } if (c2 === c) c2 = '';
+                if (c.length < 5 && !n) continue;
+                const row = { n: ZoneData.titleCase(n), c, p: cP >= 0 ? String(r[cP] ?? '').trim() : '', z: cZ >= 0 ? String(r[cZ] ?? '').trim() : '', cad: cC >= 0 ? String(r[cC] ?? '').trim() : '', o: si };
+                if (c2) row.c2 = c2;
+                out.set(c || norm(n), row);                // la hoja más nueva (más a la derecha) manda
+            }
+        });
+        return [...out.values()];
+    }
+    // Une con el directorio guardado y lo deja en la nube para todos. Solo zonas activas.
+    // Zona del archivo que es de las regionales activas ("Valle Norte" → VALLE); sin zona o de Centro/Costa/Bogotá, no
+    const zonaActiva = z => { const n = norm(z); return !!n && State.zones.some(x => { const k = norm(x.nombre); return n === k || n.startsWith(k + ' ') || (k === 'NARINO' && n.startsWith('NARI')); }) && regionActive({ zona: z }); };
+    async function saveDir(rows, file) {
+        await loadDir(true);
+        const map = new Map(((DIR && DIR.rows) || []).map(r => [r.c || norm(r.n), r]));
+        let nuevos = 0;
+        rows.forEach(r => {
+            const st = r.p ? Match.store(r.p, { cadena: r.cad, zona: r.z, stores: State.stores }) : null;
+            if (!st && !zonaActiva(r.z)) return;
+            const k = r.c || norm(r.n), old = map.get(k); if (!old) nuevos++;
+            const row = { n: r.n, c: r.c || '', s: st ? st.id : (old && old.s) || '', z: st ? st.zona : r.z }; if (r.c2) row.c2 = r.c2;
+            map.set(k, row);
+        });
+        const all = [...map.values()].filter(r => r.s || zonaActiva(r.z));
+        const doc = { rows: all, n: all.length, file: file || '', at: Date.now(), by: (State.session && State.session.nombre) || '' };
+        const res = await Data.set(COL.config, 'directorio', doc, false);
+        DIR = doc; dirAt = Date.now(); dirIdx = null; natR = null;
+        return { ...res, total: all.length, nuevos, conTienda: all.filter(r => r.s).length };
+    }
+    const mallaMemo = new Map();
+    const mallaOf = st => {
+        const k = st.id + '|' + ((st.malla && st.malla.at) || 0), m = mallaMemo.get(st.id);
+        if (m && m.k === k) return m;
+        let M = {}, MN = []; try { M = st.malla && st.malla.ced ? JSON.parse(st.malla.ced) : {}; } catch (e) { M = {}; }
+        try { MN = st.malla && st.malla.data ? Object.keys(JSON.parse(st.malla.data)) : []; } catch (e) { MN = []; }
+        const o = { k, M, names: [...new Set(Object.keys(M).concat(MN))] }; mallaMemo.set(st.id, o); return o;
+    };
     function roster(zonas, opts) {
         const out = [];
         State.stores.filter(s => zonas.includes(s.zona) && chainOn(s)).forEach(st => {
@@ -48,9 +115,7 @@ const Evals = (() => {
                     out.push({ nombre: b.nombre, cedula: c, cedulas: c.length >= 5 ? [c] : [], alias: [...new Set([b.nombre].concat(b.nombres || []))], storeId: st.id, tienda: st.tienda, zona: st.zona, key: `${st.id}|${slug(b.nombre)}`, retirado: true, retiroFecha: b.fecha || '' });
                 });
             }
-            let M = {}; try { M = st.malla && st.malla.ced ? JSON.parse(st.malla.ced) : {}; } catch (e) { M = {}; }
-            let MN = []; try { MN = st.malla && st.malla.data ? Object.keys(JSON.parse(st.malla.data)) : []; } catch (e) { MN = []; }
-            const mallaNames = [...new Set(Object.keys(M).concat(MN))];
+            const { M, names: mallaNames } = mallaOf(st), DX = dirIndex(), DS = DX.byStore[st.id] || [];
             // Solo asesores activos (los retirados no se evalúan ni salen como pendientes)
             activeAdvisors(st).forEach(a => {
                 const alias = [...new Set([a.nombre].concat(a.alias || []))], ceds = new Set([digits(a.cedula || ''), digits((st.cedulas || {})[a.nombre] || '')].filter(c => c.length >= 5));
@@ -58,6 +123,13 @@ const Evals = (() => {
                     const mc = digits(M[mn] || '');
                     if ((mc.length >= 5 && ceds.has(mc)) || alias.some(n => nameScore(n, mn).hit >= 2 || sameName(n, mn))) { if (!alias.includes(mn)) alias.push(mn); if (mc.length >= 5) ceds.add(mc); }
                 });
+                // Directorio nacional: primero los de su misma tienda; si aún no tiene cédula, alguien con el mismo nombre en cualquier zona
+                DS.forEach(d => { if ((d.c && ceds.has(d.c)) || alias.some(n => nameScore(n, d.n).hit >= 2 || sameName(n, d.n))) { if (!alias.includes(d.n)) alias.push(d.n); if (d.c) ceds.add(d.c); if (d.c2) ceds.add(d.c2); } });
+                if (!ceds.size && DX.all.length) {
+                    const cand = new Set(); alias.forEach(n => toks(n).forEach(t => (DX.tok[t] || []).forEach(d => cand.add(d))));
+                    const hits = [...cand].filter(d => d.c && alias.some(n => { const sc = nameScore(n, d.n); return sc.hit >= 2 && sc.ratio >= 1; }));
+                    if (hits.length && new Set(hits.map(h => h.c)).size === 1) { ceds.add(hits[0].c); if (!alias.includes(hits[0].n)) alias.push(hits[0].n); }
+                }
                 out.push({ nombre: a.nombre, cedula: [...ceds][0] || '', cedulas: [...ceds], alias, storeId: st.id, tienda: st.tienda, zona: st.zona, key: `${st.id}|${slug(a.nombre)}` });
             });
         });
@@ -66,7 +138,8 @@ const Evals = (() => {
     let natR = null, natAt = 0;
     // Para cruzar la data se incluyen también los retirados desde el mes pasado (las iniciales los cuentan; las semanales no)
     const rosterAll = () => { if (!natR || Date.now() - natAt > 15000) { natR = roster(State.zones.map(z => z.nombre), { retirados: addDays(todayStr().slice(0, 7) + '-01', -1).slice(0, 7) }); natAt = Date.now(); } return natR; };
-    const toks = s => norm(s).split(' ').filter(t => t.length > 2 && !['DEL', 'LAS', 'LOS'].includes(t));
+    const tokMemo = new Map();
+    const toks = s => { let t = tokMemo.get(s); if (!t) { t = norm(s).split(' ').filter(x => x.length > 2 && !['DEL', 'LAS', 'LOS'].includes(x)); if (tokMemo.size > 30000) tokMemo.clear(); tokMemo.set(s, t); } return t; };
     // Distancia de edición (Damerau: incluye dos caracteres invertidos)
     function digitDist(a, b) {
         if (Math.abs(a.length - b.length) > 2) return 9;
@@ -229,7 +302,7 @@ const Evals = (() => {
     // Se leen las cargas de TODAS las zonas (las que alguien dejó por zona antes de v1.21.1 también las ven todos)
     async function load(zonas, month) {
         const Z = allZ();
-        const [docs] = await Promise.all([Promise.all(Z.map(z => Data.get(COL.evalData, docId(z, month)).catch(() => null))), loadNac(month).catch(() => ({})), loadMan(month).catch(() => ({}))]);
+        const [docs] = await Promise.all([Promise.all(Z.map(z => Data.get(COL.evalData, docId(z, month)).catch(() => null))), loadNac(month).catch(() => ({})), loadMan(month).catch(() => ({})), loadDir().catch(() => null)]);
         Z.forEach((z, i) => { if (docs[i]) cache[docId(z, month)] = docs[i]; });
         return Object.fromEntries(zonas.map(z => [z, cache[docId(z, month)] || null]));
     }
@@ -357,7 +430,7 @@ const Evals = (() => {
         </section>`;
     }
 
-    return { setManual, ovr, loadMan, guessMapping, roster, rosterAll, matchRow, nameScore, processFile, summarize, load, save, saveNac, saveWeeks, canNacional, weeksFor, keysOf, removeWeek, pendingFor, weeksStatus, forAdvisor, ensureLoaded, zoneCardHTML, docId, cache };
+    return { loadDir, parseDir, saveDir, dir: () => DIR, setManual, ovr, loadMan, guessMapping, roster, rosterAll, matchRow, nameScore, processFile, summarize, load, save, saveNac, saveWeeks, canNacional, weeksFor, keysOf, removeWeek, pendingFor, weeksStatus, forAdvisor, ensureLoaded, zoneCardHTML, docId, cache };
 })();
 
 // ---------------------------------------------------------------------------
@@ -382,6 +455,7 @@ registerModule('evals', (() => {
             </div>
             <div id="ev-slots" class="ev-slots"></div>
             <p class="hint" id="ev-status"></p>
+            <div class="ev-dir" id="ev-dir"></div>
         </section>
         <div id="ev-out"></div>
         <div id="ev-ini" style="margin-top:14px"></div>`;
@@ -394,10 +468,30 @@ registerModule('evals', (() => {
     }
     async function start() {
         weekKeys = evalWeeksOfMonth(month).map(w => 'W' + w);
-        R = Evals.roster(viewZonas());
         await Evals.load(viewZonas(), month);
+        R = Evals.roster(viewZonas());
+        paintDir();
         weeks = { ...Evals.weeksFor(viewZonas(), month) };
         dirty = false; paintSlots(); compute();
+    }
+    // Directorio de cédulas (malla de promotores nacional): con él la data cruza igual en todas las zonas
+    function paintDir() {
+        const box = $('#ev-dir'); if (!box) return;
+        const D = Evals.dir() || { rows: [] }, Rn = Evals.rosterAll(), con = Rn.filter(a => a.cedula).length;
+        box.innerHTML = `<div class="row between wrap" style="gap:8px"><span>📇 <b>Directorio de cédulas:</b> ${D.rows.length ? `${D.rows.length} asesores${D.file ? ` · ${esc(D.file)}` : ''}${D.by ? ` · ${esc(D.by)}` : ''}${D.at ? ` · ${esc(fechaHora(D.at))}` : ''}` : 'aún no se ha cargado'} · <b>${con}</b> de ${Rn.length} asesores de la app con cédula</span>
+            <label class="btn btn-ghost sm">📂 Cargar malla de promotores<input type="file" id="ev-dirf" accept=".xlsx,.xls,.csv" hidden></label></div>
+            <small class="mute">La malla de promotores nacional (CÉDULA, NOMBRE DCR, PUNTO DE VENTA) de cualquier mes: se guarda para todas las zonas y la data de evaluaciones se cruza por cédula en todas.</small>`;
+        $('#ev-dirf', box).onchange = async e => {
+            const f = e.target.files[0]; e.target.value = ''; if (!f || !canWrite()) return;
+            box.insertAdjacentHTML('beforeend', '<p class="hint" id="ev-dirw">Leyendo el directorio…</p>');
+            try {
+                const rows = Evals.parseDir(await XL.sheets(f));
+                if (!rows.length) throw new Error('No encontré columnas de CÉDULA y NOMBRE (o NOMBRE DCR).');
+                const r = await Evals.saveDir(rows, f.name);
+                toast(`Directorio guardado: ${r.total} asesores (${r.nuevos} nuevos, ${r.conTienda} con tienda de la app)${r.synced ? '' : ' · se sube al volver la conexión'}`, r.synced ? 'ok' : 'info', 6000);
+                R = Evals.roster(viewZonas()); paintDir(); compute();
+            } catch (err) { toast(err.message || 'No se pudo leer el directorio', 'error', 6000); const w = $('#ev-dirw'); if (w) w.remove(); }
+        };
     }
     function paintSlots() {
         $('#ev-slots').innerHTML = weekKeys.map(w => { const W = weeks[w]; return `<div class="ev-slot ${W ? 'on' : ''}"><b>${w}</b>${W ? `<span class="ev-file" title="${esc(W.fileName || '')}">📄 ${esc((W.fileName || 'guardada').slice(0, 26))}<br><small>${W.matchedN != null ? W.matchedN : '…'}/${W.total || W.rows.length} cruzadas${W.nac ? ' · 🇨🇴 nacional' : ''}${W.saved ? ' · guardada ✅' : ' · guardando…'}</small></span><small class="ev-when">Última data cargada: ${W.uploadedAt ? esc(fechaHora(W.uploadedAt)) : '—'}${W.uploadedBy ? ' · ' + esc(String(W.uploadedBy).split(' ')[0]) : ''}</small><button class="icon-btn" title="Quitar" data-del="${w}">🗑️</button>` : '<span class="mute">Sin data</span>'}<label class="btn btn-ghost sm">📂 ${W ? 'Reemplazar' : 'Adjuntar'}<input type="file" data-w="${w}" accept=".xlsx,.xls,.csv,.txt" hidden></label></div>`; }).join('');

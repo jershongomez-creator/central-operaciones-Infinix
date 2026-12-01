@@ -3,7 +3,7 @@
 // Todo lo editable por negocio vive en este archivo.
 // ============================================================================
 
-const OPS_VERSION = '1.21.2';
+const OPS_VERSION = '1.22.0';
 const APP_NAME = 'Central de Operaciones';
 
 // --- Firebase: proyecto propio de OpsCore -------------------------------------
@@ -35,6 +35,19 @@ const COL = {
 const DEMO_AUTOLOAD = false;            // producción: sin datos de prueba
 const DEMO_ENTRY = false;                // botones «Modo demostración» en la pantalla de ingreso (poner false en producción)
 const DEMO_PASSWORD = 'Demo2026';
+// Regionales que se trabajan: ANTIOQUIA (Antioquia Norte, Antioquia Sur, Nariño) y SUROCCIDENTE (Eje Cafetero, Santander, Valle).
+// Las zonas de Centro y Costa se depuran: no se cargan, no se muestran y sus tiendas, zonas, usuarios y data plana se borran de la nube.
+const ACTIVE_REGIONALS = ['ANTIOQUIA', 'SUROCCIDENTE'];
+const INACTIVE_REGIONALS = ['CENTRO', 'COSTA'];
+const INACTIVE_ZONES = ['ALKOSTO CENTRO', 'COSTA NORTE', 'COSTA SUR', 'EXITO CENTRO NORTE', 'EXITO CENTRO SUR', 'FALABELLA / CENCOSUD & OLIMPICA CENTRO', 'WOM CENTRO'];
+const PURGE_VERSION = 'regionales-1';
+const upTxt = v => String(v || '').toUpperCase().trim();
+// ¿Tienda, zona o usuario de una regional activa? (los demás no existen para la app)
+// Tiendas de las regionales depuradas (quedan solo para reconocer su nombre o Shop ID en los archivos y NO cruzarlas con otra tienda)
+const INACTIVE_STORES = [];
+// Zona escrita en un archivo (data, target, malla) que es de las regionales depuradas: Bogotá, Centro, Costa…
+const zonaInactiva = z => { const n = upTxt(z).normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return !!n && (/BOGOTA|COSTA|\bCOST\b|CENTRO|CARIBE/.test(n) || INACTIVE_ZONES.includes(n)); };
+const regionActive = d => !d || !(INACTIVE_ZONES.includes(upTxt(d.zona || d.nombre)) || INACTIVE_REGIONALS.includes(upTxt(d.regional)));
 const DEMO_CLOSURE_ZONES = ['SANTANDER'];   // zonas con cierres diarios, planes y visitas de prueba (el resto solo queda configurado con la data real)
 
 // Usuarios base (fijos, no son de demostración): uno genérico por cargo y el Administrador.
@@ -57,11 +70,11 @@ const LOGO_INFINIX = LOGOS.infinix;        // ver opscore-assets.js
 // --- Roles (RBAC) ------------------------------------------------------------
 const ROLES = {
     asesor:      { label: 'Tienda (PDV)',  modules: ['m1', 'parcial', 'central', 'calc', 'obseq', 'adm', 'm5'] },
-    supervisor:  { label: 'Supervisor',    modules: ['zona', 'reportes', 'm2', 'm3', 'datos', 'ventas', 'm4', 'm5', 'admin'] },      // sin evaluaciones
-    formador:    { label: 'Formador',      modules: ['zona', 'reportes', 'm2', 'm3', 'evals', 'datos', 'ventas', 'm4', 'm5', 'admin'] },
-    coordinador: { label: 'Coordinador',   modules: ['zona', 'reportes', 'evals', 'm3', 'datos', 'ventas', 'm4', 'm5', 'admin'] },          // no hace plan ni visita: analiza y consulta reportes
-    gerente:     { label: 'Gerente',       modules: ['reportes', 'zona', 'datos', 'ventas', 'm4', 'm5', 'admin'] },
-    admin:       { label: 'Administrador', modules: ['zona', 'reportes', 'm2', 'm3', 'evals', 'datos', 'ventas', 'm4', 'm5', 'admin'] }
+    supervisor:  { label: 'Supervisor',    modules: ['zona', 'reportes', 'm2', 'm3', 'datos', 'ventas', 'm4', 'admin'] },      // sin evaluaciones
+    formador:    { label: 'Formador',      modules: ['zona', 'reportes', 'm2', 'm3', 'evals', 'datos', 'ventas', 'm4', 'admin'] },
+    coordinador: { label: 'Coordinador',   modules: ['zona', 'reportes', 'evals', 'm3', 'datos', 'ventas', 'm4', 'admin'] },          // no hace plan ni visita: analiza y consulta reportes
+    gerente:     { label: 'Gerente',       modules: ['reportes', 'zona', 'datos', 'ventas', 'm4', 'admin'] },
+    admin:       { label: 'Administrador', modules: ['zona', 'reportes', 'm2', 'm3', 'evals', 'datos', 'ventas', 'm4', 'admin'] }
 };
 // Permisos extra por usuario (staff_users.extraModules): por ejemplo un supervisor que también es formador (Evaluaciones).
 const EXTRA_MODULES = { evals: '🎓 Evaluaciones (cargar y revisar)' };

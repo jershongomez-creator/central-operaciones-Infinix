@@ -1137,3 +1137,18 @@ li.ei-ret-li { background: #FEF2F2; border-radius: 8px; padding: 2px 6px; }
 .cvr .cv-top5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; padding: 0 24px; } .cvr .cv-top5 > div { border: 1px solid #E2E8F0; border-radius: 14px; padding: 12px; text-align: center; display: grid; gap: 3px; } .cvr .cv-top5 .inf { background: #F0FDF4; border-color: #86EFAC; } .cvr .cv-top5 em { font-style: normal; color: #94A3B8; font-weight: 800; } .cvr .cv-top5 strong { font-size: 24px; }
 .cvr .cv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .cvr .cv-adr .ring-c b { font-size: 22px !important; line-height: 1; } .cvr .cv-adr .ring-c small { font-size: 10.5px !important; }
+.up-real-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.rl-list { display: flex; flex-direction: column; gap: 4px; }
+.rl-row { display: grid; grid-template-columns: 38px 1fr auto auto auto; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 8px; background: #F8FAFC; font-size: 12px; }
+.rl-row.on { background: #DCFCE7; } .rl-row b { font-weight: 900; } .rl-row small { color: #64748B; white-space: nowrap; }
+.rl-row .rl-st { font-size: 11px; font-weight: 700; color: #15803D; white-space: nowrap; } .rl-row .rl-st em { font-style: normal; color: #94A3B8; } .rl-row .rl-st em.r { color: #DC2626; }
+.btn.xs { padding: 4px 8px; font-size: 11.5px; min-height: 0; border-radius: 8px; }
+.rl-slot { background: #0F172A; color: #fff; padding: 1px 6px; border-radius: 6px; }
+.err-box { border-color: #FCA5A5 !important; background: #FEF2F2 !important; }
+.ini-list { margin: 10px 0 12px; padding-left: 4px; list-style: none; display: flex; flex-direction: column; gap: 6px; font-weight: 700; }
+.ini-list li { background: #FEF3C7; border: 1px solid #FCD34D; border-radius: 10px; padding: 8px 10px; }
+.ini-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.m1-sync { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 700; }
+.m1-sync.ok { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
+.m1-sync.wait { background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; } .m1-sync .btn-sm { margin-left: 6px; padding: 4px 10px; font-size: 12px; }
+.ev-dir { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #F8FAFC; border: 1px dashed #CBD5E1; font-size: 13px; }

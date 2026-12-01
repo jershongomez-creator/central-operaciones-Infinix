@@ -23,7 +23,79 @@ const XL = {
         }
         return v;
     },
-    async sheets(file) {
+    // Lector rápido de .xlsx grandes (data de cadenas de 100 000+ filas): descomprime por partes y lee fila por fila,
+    // sin armar el libro completo en memoria. Solo la hoja más grande. null si el navegador no puede (se usa el lector normal).
+    async fast(file, onProgress) {
+        if (typeof DecompressionStream === 'undefined' || typeof TextDecoder === 'undefined') return null;
+        const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+        let e = buf.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+        if (e < 0) return null;
+        const ents = {}; let p = dv.getUint32(e + 16, true);
+        for (let i = 0, n = dv.getUint16(e + 10, true); i < n; i++) {
+            if (dv.getUint32(p, true) !== 0x02014b50) return null;
+            const fl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+            const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + fl));
+            ents[name] = { method: dv.getUint16(p + 10, true), csize: dv.getUint32(p + 20, true), usize: dv.getUint32(p + 24, true), off: dv.getUint32(p + 42, true) };
+            if (ents[name].csize === 0xFFFFFFFF || ents[name].off === 0xFFFFFFFF) return null;       // ZIP64: lector normal
+            p += 46 + fl + xl + cl;
+        }
+        const stream = en => { const o = en.off, s = o + 30 + dv.getUint16(o + 26, true) + dv.getUint16(o + 28, true); const st = new Blob([buf.subarray(s, s + en.csize)]).stream(); return en.method === 8 ? st.pipeThrough(new DecompressionStream('deflate-raw')) : st; };
+        const text = async en => en ? new Response(stream(en)).text() : '';
+        const ent = s => s.indexOf('&') < 0 ? s : s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, k) => k[0] === '#' ? String.fromCodePoint(k[1] === 'x' || k[1] === 'X' ? parseInt(k.slice(2), 16) : +k.slice(1)) : ({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" })[k.toLowerCase()]);
+        const sheets = Object.keys(ents).filter(k => /^xl\/worksheets\/[^/]+\.xml$/i.test(k)).sort((a, b) => ents[b].usize - ents[a].usize);
+        if (!sheets.length) return null;
+        // Textos compartidos
+        const sst = [], tsst = (await text(ents['xl/sharedStrings.xml'])).replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+        tsst.replace(/<si>([\s\S]*?)<\/si>|<si\/>/g, (m, inner) => { let s = ''; if (inner) inner.replace(/<t\b[^>]*>([\s\S]*?)<\/t>/g, (x, t) => { s += t; return x; }); sst.push(ent(s)); return m; });
+        // Estilos con formato de fecha
+        const sty = await text(ents['xl/styles.xml']), fmts = {};
+        sty.replace(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g, (m, id, code) => { fmts[id] = ent(code); return m; });
+        const isDateFmt = id => { id = +id; if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58)) return true; const c = fmts[id]; return !!c && /[dmyhs]/i.test(c.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '')); };
+        const xfs = ((sty.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/) || [''])[0].match(/<xf\b[^>]*>/g) || []).map(x => isDateFmt((x.match(/numFmtId="(\d+)"/) || [0, 0])[1]));
+        const colIx = r => { let n = 0; for (let i = 0; i < r.length; i++) { const c = r.charCodeAt(i); if (c < 65) break; n = n * 26 + (c - 64); } return n - 1; };
+        const rows = [], en = sheets[0], dec = new TextDecoder();
+        const CELL = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+        const rowOf = xml => {
+            const out = []; let m, k = 0; CELL.lastIndex = 0;
+            while ((m = CELL.exec(xml))) {
+                const a = m[1], ra = a.match(/\br="([A-Z]+)/), j = ra ? colIx(ra[1]) : k; k = j + 1;
+                const body = m[2]; if (!body) continue;
+                const t = (a.match(/\bt="(\w+)"/) || [])[1], vm = body.match(/<v>([\s\S]*?)<\/v>/);
+                let v = '';
+                if (t === 's') v = vm ? sst[+vm[1]] ?? '' : '';
+                else if (t === 'inlineStr') { v = ''; body.replace(/<t\b[^>]*>([\s\S]*?)<\/t>/g, (x, s) => { v += s; return x; }); v = ent(v); }
+                else if (t === 'str' || t === 'd') v = vm ? ent(vm[1]) : '';
+                else if (t === 'b') v = vm ? vm[1] === '1' : '';
+                else if (t === 'e') v = '';
+                else if (vm) { v = +vm[1]; const s = (a.match(/\bs="(\d+)"/) || [])[1]; if (s && xfs[+s] && isFinite(v)) v = new Date(Math.round((v - 25569) * 864e5)); }
+                out[j] = v;
+            }
+            for (let i = 0; i < out.length; i++) if (out[i] === undefined) out[i] = '';
+            return out;
+        };
+        const reader = stream(ents[en]).getReader(); let rest = '', done = 0, last = 0;
+        const ROW = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
+        for (; ;) {
+            const { done: fin, value } = await reader.read();
+            const chunk = fin ? dec.decode() : dec.decode(value, { stream: true });
+            if (value) done += value.length;
+            let s = rest + chunk, cut = fin ? s.length : s.lastIndexOf('</row>') + 6;
+            if (cut < 6 && !fin) { rest = s; continue; }
+            const part = s.slice(0, cut); rest = s.slice(cut);
+            ROW.lastIndex = 0; let m;
+            while ((m = ROW.exec(part))) { const rn = (m[1].match(/\br="(\d+)"/) || [])[1], cells = m[2] ? rowOf(m[2]) : []; if (rn) rows[+rn - 1] = cells; else rows.push(cells); }
+            if (onProgress && ents[en].usize && done - last > 4e6) { last = done; onProgress(Math.min(99, Math.round(done / ents[en].usize * 100))); await new Promise(r => setTimeout(r, 0)); }
+            if (fin) break;
+        }
+        const wbx = await text(ents['xl/workbook.xml']).catch(() => ''), nm = (wbx.match(/<sheet\b[^>]*name="([^"]*)"/) || [])[1];
+        return [{ name: nm ? ent(nm) : 'Hoja1', rows: Array.from(rows, r => r || []) }];
+    },
+    serial: v => typeof v === 'number' && v > 20000 && v < 80000 ? new Date(Math.round((v - 25569) * 864e5)) : v,
+    async sheets(file, onProgress) {
+        if (!/\.xls$/i.test(file.name || '') && (file.size || 0) > 2.5e6) {
+            try { const S = await XL.fast(file, onProgress); if (S && S[0].rows.length) return S; }
+            catch (e) { console.warn('[Central] Lector rápido no pudo leer el archivo; se usa el normal', e.message); }
+        }
         const buf = await file.arrayBuffer(), out = [];
         if (typeof ExcelJS !== 'undefined' && !/\.xls$/i.test(file.name || '')) {
             try {
@@ -48,7 +120,9 @@ const XL = {
     iso(v) {
         if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
         const s = String(v || '').trim(); let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-        m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (m) return `${m[3]}-${pad2(+m[1])}-${pad2(+m[2])}`;       // malla: mes/día/año
+        m = s.match(/^(\d{4})[\/.](\d{1,2})[\/.](\d{1,2})/); if (m) return `${m[1]}-${pad2(+m[2])}-${pad2(+m[3])}`;
+        m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:\s|$)/);
+        if (m) return +m[1] > 12 ? `${m[3]}-${pad2(+m[2])}-${pad2(+m[1])}` : `${m[3]}-${pad2(+m[1])}-${pad2(+m[2])}`;       // malla: mes/día/año; si el primero pasa de 12, es día/mes/año
         return '';
     },
     num: v => typeof v === 'number' ? v : (parseFloat(String(v || '').replace(/[^0-9.,-]/g, '').replace(',', '.')) || 0)
@@ -87,17 +161,20 @@ const Match = (() => {
     }
     // Busca primero en la zona del archivo y en la cadena indicada
     function store(name, { cadena, zona, stores }) {
+        if (zona && typeof zonaInactiva === 'function' && zonaInactiva(zona)) return null;          // fila de Bogotá, Centro o Costa
         const hint = chainHint(cadena, name);
         let pool = stores.filter(s => !hint || hint.includes(normLogoKey(s.logoKey)));
         const z = N(zona); const inZone = z ? pool.filter(s => N(s.zona) === z || z.startsWith(N(s.zona)) || N(s.zona).startsWith(z)) : [];
         for (const P of [inZone, pool]) {
             let b = null, bs = 0; P.forEach(s => { const sc = score(name, s); if (sc > bs) { bs = sc; b = s; } });
-            if (bs >= 55) return b;
+            if (bs >= 55) return ghost(name, hint, bs) ? null : b;
         }
         return null;
     }
+    // ¿Se parece más (o igual) a una tienda de las regionales depuradas? Entonces es esa, no una de las activas
+    const ghost = (name, hint, bs) => typeof INACTIVE_STORES !== 'undefined' && INACTIVE_STORES.some(g => (!hint || hint.includes(normLogoKey(g.logoKey))) && score(name, g) >= Math.max(bs, 55));
     const person = (a, b) => sameAdvisor({ nombre: a }, { nombre: b }) || nameSubset(a, b);
-    return { N, store, score, chainHint, person };
+    return { N, store, score, chainHint, person, ghost };
 })();
 
 // ---------- Estado del asesor en un día: novedad manual > malla ----------
@@ -336,14 +413,14 @@ const MallaFile = (() => {
 
 // ---------- Módulo: Cargar datos ----------
 registerModule('datos', (() => {
-    let cargas = null, tgt = null, tgtFile = '', mal = null, malFile = '', view = null;
+    let cargas = null, tgt = null, tgtFile = '', mal = null, malFile = '', view = null, malSheets = null;
     const me = () => State.session;
     const nextMonth = () => { const d = parseD(todayStr()); d.setDate(1); if (int(todayStr().slice(8)) > 20) d.setMonth(d.getMonth() + 1); return dstr(d).slice(0, 7); };
     const lastTxt = c => c ? `Última carga: <b>${esc(c.file || '')}</b> · ${esc(c.by || '')} · ${c.at ? fechaHora(c.at) : ''}${c.month ? ' · mes ' + esc(mesLargo(c.month)) : ''}` : 'Aún no se ha cargado.';
 
     async function render(v) {
         view = v;
-        if (canTarget() && typeof RealData !== 'undefined') await RealData.load().catch(() => { });
+        if (canTarget() && typeof RealData !== 'undefined') { await RealData.load().catch(() => { }); if (typeof RU_MONTH !== 'undefined' && RU_MONTH) await RealData.ensure(RU_MONTH); }
         const months = [-1, 0, 1].map(k => { const d = parseD(todayStr()); d.setDate(1); d.setMonth(d.getMonth() + k); return dstr(d).slice(0, 7); });
         v.innerHTML = `
         <section class="card">
@@ -365,8 +442,7 @@ registerModule('datos', (() => {
         <section class="card" id="up-hoy"></section>`;
         if ($('#up-tgt', v)) $('#up-tgt', v).onchange = e => onTarget(e.target.files[0]);
         if ($('#up-mal', v)) $('#up-mal', v).onchange = e => onMalla(e.target.files[0]);
-        $$('[data-real]', v).forEach(inp => inp.onchange = e => onRealFile(inp.dataset.real, e.target.files[0], () => render(view)));
-        $$('[data-rwx]', v).forEach(b => b.onclick = async () => { const [k, w] = b.dataset.rwx.split('|'); if (!await confirmBox(`¿Quitar la semana ${w} de la data real? Las demás semanas se conservan.`, 'Quitar')) return; await RealData.removeWeek(k, todayStr().slice(0, 7), w); toast(`${w} quitada`, 'ok'); render(view); });
+        if (typeof bindRealUpload === 'function') bindRealUpload(v, () => render(view));
         paintHoy();
         try { cargas = await Data.get(COL.config, 'cargas'); } catch (e) { cargas = null; }
         if ($('#up-tgt-last')) $('#up-tgt-last').innerHTML = lastTxt(cargas && cargas.target);
@@ -407,7 +483,7 @@ registerModule('datos', (() => {
     // ---- Malla
     async function onMalla(file) {
         if (!file) return; const out = $('#up-mal-out'); out.innerHTML = '<p class="hint">Leyendo la malla…</p>';
-        try { mal = MallaFile.match(MallaFile.parse(await XL.sheets(file))); malFile = file.name; paintMalla(); }
+        try { const sh = await XL.sheets(file); malSheets = sh; mal = MallaFile.match(MallaFile.parse(sh)); malFile = file.name; paintMalla(); }
         catch (e) { console.error(e); out.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; }
     }
     function paintMalla() {
@@ -423,7 +499,7 @@ registerModule('datos', (() => {
         $('#up-mal-ok').onclick = async e => {
             if (!canWrite()) return;
             busy(e.currentTarget, true);
-            try { const r = await MallaFile.apply(mal, malFile); toast(`Malla aplicada en ${r.tiendas} PDV`, 'ok'); mal = null; render(view); }
+            try { const r = await MallaFile.apply(mal, malFile); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } toast(`Malla aplicada en ${r.tiendas} PDV${dn}`, 'ok', 6000); mal = null; malSheets = null; render(view); }
             finally { busy(e.currentTarget, false); }
         };
     }
