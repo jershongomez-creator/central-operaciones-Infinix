@@ -33,10 +33,14 @@ const metaSemana = metaMes => Math.round((+metaMes || 0) / 4);
 function dcrRange(Z, from, to) {
     if (!Z || !Z.dias) return null;
     const m = (Z.month || (Z.corte || '').slice(0, 7)); let total = 0; const ventas = {};
-    Object.entries(Z.dias).forEach(([dd, q]) => { const ds = `${m}-${dd}`; if (ds >= from && ds <= to) total += q; });
-    Object.entries(Z.diasRef || {}).forEach(([dd, r]) => { const ds = `${m}-${dd}`; if (ds >= from && ds <= to) Object.entries(r).forEach(([k, v]) => { ventas[k] = (ventas[k] || 0) + v; }); });
+    // "Día 00" = lo cargado el último día del mes anterior después de las 7 p.m.: entra en cualquier rango que arranque el 1 (y no sea un solo día)
+    const inR = dd => { if (dd === '00') return from <= `${m}-01` && to >= `${m}-01` && to > from; const ds = `${m}-${dd}`; return ds >= from && ds <= to; };
+    Object.entries(Z.dias).forEach(([dd, q]) => { if (inR(dd)) total += q; });
+    Object.entries(Z.diasRef || {}).forEach(([dd, r]) => { if (inR(dd)) Object.entries(r).forEach(([k, v]) => { ventas[k] = (ventas[k] || 0) + v; }); });
     return { total, ventas };
 }
+// Días de un rango para sumar venta por asesor: si arranca el 1 y es más de un día, suma también el "día 00" (traspaso del cierre de mes)
+const withTrans = D => D.length > 1 ? D.concat(D.filter(d => d.endsWith('-01')).map(d => d.slice(0, 8) + '00')) : D;
 const fechaHora = ms => { const d = new Date(ms); return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 const fechaLarga = s => { const d = parseD(s); return `${DIAS[d.getDay()]} ${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`; };
 const mesLargo = ym => { const [y, m] = ym.split('-'); return `${MESES[+m - 1]} de ${y}`; };

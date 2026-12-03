@@ -316,6 +316,11 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - **Fechas en texto**: se reconocen día/mes/año, mes/día/año (la app detecta el orden por archivo), año/mes/día y con el mes en letras (03-Nov-2025, Nov 3, 2025).
 - **Diagnóstico** en el Historial: hojas leídas, rango de fechas, filas por mes y filas sin fecha reconocible con ejemplos.
 
+## 5v. Novedades v1.23.2 · cierre de mes a las 7 p.m.
+- El sistema cierra el **último día de cada mes a las 7:00 p.m.** Lo cargado ese día hasta las 7:00 p.m. es del mes que cierra; lo cargado **después de las 7:00 p.m.** (30 de noviembre, 31 de diciembre…) se suma al **mes siguiente**: total del mes, referencias, asesores, cumplimiento, rankings y rangos que arrancan el 1.
+- Esas ventas no cuentan para ningún día: el día a día y la venta cero siguen igual (fecha de carga desde las 00:00), ni el 30 ni el 1 las muestran. Se guardan como el "día 00" del mes siguiente (`dias['00']`, `dr['2026-12-00']`). Los demás días del mes no cambian.
+- Al cargar la data, el estado dice cuántas unidades entraron por ese traspaso.
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).

@@ -191,9 +191,8 @@ const ZoneData = (() => {
             // Día de la venta = fecha de CARGA en DCR (Upload Date) cuando la data la trae: lo cargado después de las 7 p.m.
             // el sistema le pone la fecha del día siguiente, pero se vendió el día en que se cargó. Todo (mes, semana, día,
             // referencia y asesor) se cuenta con ese día real; si la data no trae fecha de carga, se usa la fecha de venta.
-            const dVenta = normDate(get('date')), udEarly = map.uploadDate !== undefined ? normDate(get('uploadDate')) : '';
-            const d = udEarly || dVenta;
-            if (d) { if (month && d.slice(0, 7) !== month) { tot.rowsOtherMonth++; return; } if (d > tot.maxDate) tot.maxDate = d; tot.dayRows[d] = (tot.dayRows[d] || 0) + 1; }
+            const RD = rowDay(r, map), d = RD.d;
+            if (d) { if (month && d.slice(0, 7) !== month) { tot.rowsOtherMonth++; return; } if (!RD.trans) { if (d > tot.maxDate) tot.maxDate = d; tot.dayRows[d] = (tot.dayRows[d] || 0) + 1; } }
             if ((map.channel !== undefined && /^IR\b/i.test(get('channel'))) || (map.chain !== undefined && get('chain') && !OFFICIAL_ALIAS.test(norm(get('chain'))))) { tot.rowsNoOficial++; return; }
             const sid = get('storeId'), name = get('store'); if (!name && !sid) return;
             if (sid && off.has(norm(sid))) { tot.rowsDisabled = (tot.rowsDisabled || 0) + 1; return; }
@@ -210,8 +209,9 @@ const ZoneData = (() => {
             }
             if (!zoneSet.has(st.zona)) { tot.rowsOtherZone++; return; }
             // Día real de la venta = fecha y hora de carga (lo cargado después de las 7 p.m. el sistema lo pasa al día siguiente)
-            const ud = map.uploadDate !== undefined ? normDate(get('uploadDate')) : '', ut = map.uploadTime !== undefined ? String(get('uploadTime')).slice(0, 5) : '';
-            const rd = ud || d; if (rd && ut && rd + ' ' + ut > (tot.maxUpload || '')) tot.maxUpload = rd + ' ' + ut;
+            const ud = RD.ud, ut = map.uploadTime !== undefined ? String(get('uploadTime')).slice(0, 5) : '';
+            const rd = RD.trans ? d : (ud || d); if (ud && ut && ud + ' ' + ut > (tot.maxUpload || '')) tot.maxUpload = ud + ' ' + ut;
+            if (RD.trans) { tot.trans = (tot.trans || 0) + qty; snaps[st.zona].trans = (snaps[st.zona].trans || 0) + qty; }
             const ck = chainGroup(st).key; tot.chainUnits[ck] = (tot.chainUnits[ck] || 0) + qty; if (!chainOn(st)) tot.rowsOffChain += qty;   // la data de todas las cadenas se guarda; el filtro se aplica al analizar
             const snap = snaps[st.zona];
             const S = snap.stores[st.id] = snap.stores[st.id] || { storeId: st.id, tienda: st.tienda, total: 0, ventas: {}, otros: 0, asesores: {}, refsOtras: {}, accesorios: {}, cedulas: {} };
@@ -235,7 +235,7 @@ const ZoneData = (() => {
             if (wk) { A.sem = A.sem || {}; A.sem[wk] = (A.sem[wk] || 0) + qty; if (mk) { A.semRef = A.semRef || {}; const sr = A.semRef[wk] = A.semRef[wk] || {}; sr[mk] = (sr[mk] || 0) + qty; } }
             if (rd) { A.dr = A.dr || {}; A.dr[rd] = (A.dr[rd] || 0) + qty; if (mk) { A.drr = A.drr || {}; const o = A.drr[rd] = A.drr[rd] || {}; o[mk] = (o[mk] || 0) + qty; } S.dr = S.dr || {}; S.dr[rd] = (S.dr[rd] || 0) + qty; if (ut) { A.lastAt = (A.lastAt || '') > rd + ' ' + ut ? A.lastAt : rd + ' ' + ut; } }
             // IMEI sin activar: se guardan para el reporte (el asesor pide factura o soporte para no perder la venta)
-            if (map.activation !== undefined && /NOT|NO /i.test(get('activation'))) { S.inact = S.inact || []; if (S.inact.length < 400) S.inact.push({ imei: get('imei'), ref: get('ref'), f: rd || d, a: adv, h: ut }); }
+            if (map.activation !== undefined && /NOT|NO /i.test(get('activation'))) { S.inact = S.inact || []; if (S.inact.length < 400) S.inact.push({ imei: get('imei'), ref: get('ref'), f: RD.trans ? RD.ud : (rd || d), a: adv, h: ut }); }
             snap.rowsUsed += qty; tot.rowsUsed += qty;
         });
         Object.values(snaps).forEach(sn => { sn.advisors = sum(Object.values(sn.stores).map(s => Object.keys(s.asesores).length)); sn.maxDate = tot.maxDate; sn.maxUpload = tot.maxUpload || ''; });
@@ -251,6 +251,23 @@ const ZoneData = (() => {
             if ((s.updatedAt || 0) > out.updatedAt) { out.updatedAt = s.updatedAt; out.fileName = s.fileName || ''; out.uploadedBy = s.uploadedBy || ''; }
         });
         return out;
+    }
+    // ---- Cierre de mes: el sistema cierra el ÚLTIMO día del mes a las 7:00 p.m. Lo cargado ese día después de las 7:00 p.m.
+    // cuenta para el MES SIGUIENTE (total del mes, referencias, asesor, cumplimiento), pero no para ningún día: no aparece ni
+    // el 30 ni el 1 en el día a día ni en venta cero. Se guarda con el "día 00" del mes siguiente (dias['00'], dr['2026-12-00']).
+    // Los demás días no cambian: cuenta la fecha de carga desde las 00:00.
+    const CIERRE_HORA = '19:00:00';
+    const hms = v => { const m = String(v || '').trim().match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp]\.?\s*[Mm]\.?)?/); if (!m) return ''; let h = +m[1]; const ap = (m[4] || '').toUpperCase(); if (ap.startsWith('P') && h < 12) h += 12; if (ap.startsWith('A') && h === 12) h = 0; return `${pad2(h)}:${m[2]}:${m[3] || '00'}`; };
+    const nextMonth = ym => { const d = parseD(ym + '-01'); d.setMonth(d.getMonth() + 1); return dstr(d).slice(0, 7); };
+    // { d: fecha del día ('2026-12-00' si es traspaso), ud: fecha real de carga, trans: traspaso al mes siguiente }
+    function rowDay(r, map) {
+        const g = k => map[k] === undefined ? '' : String(r[map[k]] ?? '').trim();
+        const ud = map.uploadDate !== undefined ? normDate(g('uploadDate')) : '', dv = normDate(g('date'));
+        if (ud && int(ud.slice(8)) === daysInMonth(ud.slice(0, 7))) {
+            const t = hms(g('uploadTime')) || hms(g('uploadDate').replace(/^\S+/, ''));
+            if (t && t > CIERRE_HORA) return { d: nextMonth(ud.slice(0, 7)) + '-00', ud, trans: true };
+        }
+        return { d: ud || dv, ud, trans: false };
     }
     // Orden de las fechas en texto del archivo: si alguna trae el segundo número mayor que 12 (9/15/2026), es mes/día/año
     let dateOrder = 'dmy';
@@ -395,7 +412,7 @@ const ZoneData = (() => {
         const col = map.uploadDate !== undefined ? map.uploadDate : map.date;
         if (col === undefined) return { per, sinFecha: parsed.rows.length, min, max, ej: [] };
         parsed.rows.forEach(r => {
-            const raw = String(r[col] ?? '').trim(), d = normDate(raw) || (map.date !== undefined ? normDate(String(r[map.date] ?? '').trim()) : '');
+            const raw = String(r[col] ?? '').trim(), d = rowDay(r, map).d;
             if (!d) { sinFecha++; if (Object.keys(bad).length < 3) bad[raw || '(vacía)'] = 1; return; }
             const m = d.slice(0, 7); per[m] = (per[m] || 0) + 1; if (!min || d < min) min = d; if (d > max) max = d;
         });
@@ -406,7 +423,7 @@ const ZoneData = (() => {
         detectOrder(parsed, map);
         const out = {};
         const col = map.uploadDate !== undefined ? map.uploadDate : map.date; if (col === undefined) return out;
-        parsed.rows.forEach(r => { const d = normDate(String(r[col] ?? '').trim()) || (map.date !== undefined ? normDate(String(r[map.date] ?? '').trim()) : ''); if (!d) return; const m = d.slice(0, 7); if (!out[m] || d > out[m]) out[m] = d; });
+        parsed.rows.forEach(r => { const R = rowDay(r, map), d = R.d; if (!d) return; const m = d.slice(0, 7), f = R.trans ? m + '-00' : d; if (!out[m] || f > out[m]) out[m] = f; });
         return out;
     }
     // Data de un mes sin tocar la del mes en curso que usan los demás módulos
@@ -697,6 +714,7 @@ registerModule('zona', (() => {
         if (tot.rowsOtherZone) parts.push(`${tot.rowsOtherZone} filas de otras zonas descartadas`);
         if (tot.rowsNoOficial) parts.push(`${tot.rowsNoOficial} filas de IR u otros canales ignoradas (solo se analizan las 7 cadenas)`);
         if (tot.rowsOtherBrand) parts.push(`${tot.rowsOtherBrand} de otras marcas`);
+        if (tot.trans) parts.push(`${tot.trans} uds cargadas el último día del mes anterior después de las 7 p.m. (cuentan para este mes, no para un día)`);
         if (tot.rowsOtherMonth) parts.push(`${tot.rowsOtherMonth} de otro mes${extraMonths.length ? ` (${extraMonths.map(m => esc(mesLargo(m).split(' ')[0])).join(', ')} también quedó guardado)` : ''}${skipMonths.length ? ` · ${skipMonths.map(m => esc(mesLargo(m))).join(', ')} no se guarda aquí: va en Cargar datos › Historial` : ''}`);
         if (tot.maxDate) parts.push(`última fecha en la data ${tot.maxDate}`);
         const SV = { local: '. <b>💾 Guardada solo en este equipo</b> (la app no tiene conexión con la nube).', saving: '. <b>⏳ Subiendo la data a la nube…</b>', wait: '. <b>⏳ Guardada en este equipo; terminando de subir a la nube.</b> No cierres la app hasta ver ✅.', slow: '. <b>⚠️ La subida va lenta:</b> la data quedó en cola en este equipo y sube sola cuando mejore la señal. No borres los datos de Chrome.', ok: '. <b>✅ Data en la nube:</b> ya la ven todos los líderes y asesores de la zona (y tus otros equipos).' };
@@ -737,8 +755,10 @@ registerModule('zona', (() => {
             MS = ZoneData.monthsIn(parsed, map); const ks = Object.keys(MS).sort();
             const ok = m => m === curMonth() || (m === prevMonthOf(curMonth()) && int(todayStr().slice(8)) <= 10);
             const allow = ks.filter(ok); skipMonths = ks.filter(m => !ok(m));
-            const target = (allow.length ? allow : ks).slice(-1)[0];
-            if (target) { corte = MS[target]; if ($('#z-corte')) $('#z-corte').value = corte; }
+            // Un mes que solo trae el traspaso del cierre (lo cargado el último día después de las 7 p.m.) se guarda, pero se muestra el mes con días
+            const pool = allow.length ? allow : ks, real = pool.filter(m => !MS[m].endsWith('-00'));
+            const target = (real.length ? real : pool).slice(-1)[0];
+            if (target) { corte = MS[target].endsWith('-00') ? target + '-01' : MS[target]; if ($('#z-corte')) $('#z-corte').value = corte; }
             extraMonths = allow.filter(m => m !== target);
         }
         const month = corte.slice(0, 7);
@@ -755,7 +775,7 @@ registerModule('zona', (() => {
         // Las zonas del alcance que no traen filas conservan la data guardada antes
         Object.entries(r.snaps).forEach(([z, sn]) => { if (Object.keys(sn.stores).length) { snaps[z] = sn; if (month === curMonth()) State.zoneSnaps[z] = sn; } });
         // El otro mes que trae el archivo (p. ej. el cierre de noviembre al cargar el 1 de diciembre) se guarda aparte
-        if (setCorte && extraMonths.length) extraMonths.forEach(m => { const r2 = ZoneData.build(parsed, map, { zonas, stores: scopedStores(), manualStores, month: m }); Object.values(r2.snaps).forEach(sn => { sn.corte = r2.tot.maxDate || MS[m]; sn.fileName = fileName; sn.uploadedBy = me().nombre; sn.uploadedById = me().userId; }); ZoneData.saveAll(r2.snaps, { fileName }).then(() => paintMonths()).catch(e => console.warn('otro mes', e)); });
+        if (setCorte && extraMonths.length) extraMonths.forEach(m => { const r2 = ZoneData.build(parsed, map, { zonas, stores: scopedStores(), manualStores, month: m }); Object.values(r2.snaps).forEach(sn => { sn.corte = r2.tot.maxDate || (MS[m].endsWith('-00') ? m + '-01' : MS[m]); sn.fileName = fileName; sn.uploadedBy = me().nombre; sn.uploadedById = me().userId; }); ZoneData.saveAll(r2.snaps, { fileName }).then(() => paintMonths()).catch(e => console.warn('otro mes', e)); });
         fresh = true;
         // La data queda guardada de una vez (no hay que esperar a compartir el reporte): la usan el radar, la tarjeta del asesor, el plan y la calculadora
         clearTimeout(analyzeNow.t); analyzeNow.t = setTimeout(() => { saveSt = 'saving'; persistSnaps().then(r => {

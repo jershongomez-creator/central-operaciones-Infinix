@@ -38,8 +38,8 @@ registerModule('ventas', (() => {
     function advisorsF() {
         return storesF().flatMap(st => activeAdvisors(st).filter(a => advOn(st, a)).map(a => ({ st, a, nombre: a.nombre, dr: a.dr || {}, drr: a.drr || {}, lastAt: a.lastAt || '' })));
     }
-    const ventaRango = (x, D) => sum(D.map(d => int(x.dr[d])));
-    const lastSale = x => Object.keys(x.dr).filter(d => x.dr[d] > 0).sort().pop() || '';
+    const ventaRango = (x, D) => sum(withTrans(D).map(d => int(x.dr[d])));
+    const lastSale = x => Object.keys(x.dr).filter(d => x.dr[d] > 0 && !d.endsWith('-00')).sort().pop() || '';
     const offAll = (x, D) => typeof DayStatus !== 'undefined' && D.length && D.every(d => { const s = DayStatus.ofAdvisor(x.st, x.nombre, d); return s && s.off; });
 
     function status(fecha) {
@@ -91,7 +91,7 @@ registerModule('ventas', (() => {
     function refsData(D) {
         const dim = daysInMonth(D[D.length - 1].slice(0, 7)), C = corteOf(), day = Math.max(1, int((C.fecha || D[D.length - 1]).slice(8)));
         const groups = storesF().map(st => {
-            const A = activeAdvisors(st).filter(a => advOn(st, a)).map(a => { const v = {}; let tot = 0; D.forEach(d => Object.entries((a.drr || {})[d] || {}).forEach(([k, q]) => { v[k] = (v[k] || 0) + q; tot += q; })); const x = { st, nombre: a.nombre, dr: a.dr || {}, drr: a.drr || {} }; return { nombre: a.nombre, v, tot, md: metaDia(x, D[D.length - 1]), w: wow(a.dr, D[D.length - 1]), ds: typeof DayStatus !== 'undefined' ? DayStatus.ofAdvisor(st, a.nombre, D[D.length - 1]) : null }; }).sort((a, b) => b.tot - a.tot);
+            const A = activeAdvisors(st).filter(a => advOn(st, a)).map(a => { const v = {}; let tot = 0; withTrans(D).forEach(d => Object.entries((a.drr || {})[d] || {}).forEach(([k, q]) => { v[k] = (v[k] || 0) + q; tot += q; })); const x = { st, nombre: a.nombre, dr: a.dr || {}, drr: a.drr || {} }; return { nombre: a.nombre, v, tot, md: metaDia(x, D[D.length - 1]), w: wow(a.dr, D[D.length - 1]), ds: typeof DayStatus !== 'undefined' ? DayStatus.ofAdvisor(st, a.nombre, D[D.length - 1]) : null }; }).sort((a, b) => b.tot - a.tot);
             const venta = {}; A.forEach(a => Object.entries(a.v).forEach(([k, q]) => { venta[k] = (venta[k] || 0) + q; }));
             const Z = ZoneData.forStore(st.id);
             return { st, A, venta, inv: st.inventario || {}, mes: (Z && Z.ventas) || {}, tot: sum(Object.values(venta)) };
@@ -271,7 +271,7 @@ registerModule('ventas', (() => {
     const X = { by: 'asesor', refs: [], asesor: '', sinVenta: false, cols: 'refs' };
     const XBY = [['asesor', '👤 Asesor'], ['tienda', '🏬 Tienda'], ['cadena', '🏷️ Cadena'], ['zona', '📍 Zona'], ['ref', '📱 Referencia']];
     function explorerData(D) {
-        const set = new Set(D), mes = F.preset === 'mes';
+        const set = new Set(withTrans(D)), mes = F.preset === 'mes';
         const unitsOf = x => { const o = {}; Object.entries(x.drr || {}).forEach(([d, r]) => { if (!set.has(d)) return; Object.entries(r).forEach(([k, q]) => { o[k] = (o[k] || 0) + int(q); }); }); return o; };
         const A = advisorsF().map(x => ({ ...x, u: unitsOf(x) }));
         const usados = INFINIX_MODELS.filter(m => A.some(x => x.u[m.key]) || storesF().some(st => int((st.metas || {})[m.key]) > 0));
