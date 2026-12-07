@@ -285,9 +285,11 @@ const Data = (() => {
         return readCache(col)[id] || null;
     }
 
+    const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+    const deepMerge = (a, b) => { const o = { ...a }; Object.entries(b || {}).forEach(([k, v]) => { o[k] = isObj(v) && isObj(a[k]) ? deepMerge(a[k], v) : v; }); return o; };
     async function set(col, id, data, merge = true) {
         const cache = readCache(col);
-        cache[id] = merge ? { ...(cache[id] || {}), ...data, id } : { ...data, id };
+        cache[id] = merge ? { ...deepMerge(cache[id] || {}, data), id } : { ...data, id };       // igual que Firestore: los mapas se unen
         writeCache(col, cache);
         const payload = JSON.parse(JSON.stringify(data)); delete payload.id;       // Firestore no admite valores undefined
         if (db) {
@@ -557,8 +559,15 @@ const nameSubset = (a, b) => { const A = advNameKey(a).split('_').filter(Boolean
 // Si luego se reactiva en una tienda, esa reactivación manda (asesoresReact).
 let _bajasRef = null, _bajasAll = [];
 const allBajas = () => { if (_bajasRef !== State.stores) { _bajasRef = State.stores; _bajasAll = State.stores.flatMap(s => (s.bajas || []).map(b => ({ ...b, sid: s.id, at: b.at || 0 }))); } return _bajasAll; };
+// Eliminados: el nombre desaparece de toda la app (listas, rankings, calculadora, evaluaciones, gestión); lo que vendió
+// sigue sumando a la tienda, la zona y el cierre del mes. Se guarda en la tienda donde se eliminó y vale para todas.
+let _elimRef = null, _elimAll = [];
+const allElim = () => { if (_elimRef !== State.stores) { _elimRef = State.stores; _elimAll = State.stores.flatMap(s => (s.eliminados || []).map(e => ({ ...e, sid: s.id }))); } return _elimAll; };
+const resetAdvCache = () => { _elimRef = null; _bajasRef = null; };
+const isElim = (nombre, cedula) => { const p = { nombre, cedula }; return allElim().some(e => sameAdvisor(e, p) || (e.nombres || []).some(n => sameAdvisor({ nombre: n, cedula: e.cedula }, p))); };
 const isBaja = (st, nombre, cedula) => {
     const p = { nombre, cedula };
+    if (isElim(nombre, cedula)) return true;
     if (((st && st.bajas) || []).some(b => sameAdvisor(b, p))) return true;
     const g = allBajas().filter(b => sameAdvisor(b, p)); if (!g.length) return false;
     const react = ((st && st.reactivados) || []).find(r => sameAdvisor(r, p));
@@ -569,7 +578,7 @@ const isPseudoAdvisor = n => !n || n === 'Sin asesor' || /^Formador/i.test(n) ||
 function storeAdvisors(st) {
     const out = [];
     const push = (nombre, cedula) => {
-        if (isPseudoAdvisor(nombre)) return null;
+        if (isPseudoAdvisor(nombre) || isElim(nombre, cedula)) return null;
         const probe = { nombre, cedula };
         let a = out.find(x => sameAdvisor(x, probe));
         if (!a) a = out.find(x => { const cx = advDigits(x.cedula), cp = advDigits(cedula); return !(cx.length >= 5 && cp.length >= 5 && cx !== cp) && x.alias.some(n => nameSubset(n, nombre)); });
@@ -602,6 +611,65 @@ function storeAdvisors(st) {
     return out;
 }
 const activeAdvisors = st => storeAdvisors(st).filter(a => a.activo && !a.home && a.asignado);
+// ---------- Altas automáticas de asesores -------------------------------------------------
+// 1) MALLA del mes: quien aparece con turnos en un PDV queda asignado ahí. Si estaba retirado o eliminado, se reactiva
+//    (reingreso). Si estaba asignado en otra tienda que también viene en la malla y allá ya no aparece, se mueve.
+// 2) DATA DCR del mes en curso: quien vende en un PDV (2 o más unidades) y no está asignado en ninguna tienda, se asigna
+//    a ese PDV. La data nunca reactiva a un retirado ni a un eliminado (eso lo hace la malla o un líder a mano).
+const advLike = (a, p) => a.alias.some(n => { const ca = advDigits(a.cedula), cp = advDigits(p.cedula); if (ca.length >= 5 && cp.length >= 5) return ca === cp; return sameAdvisor({ nombre: n }, { nombre: p.nombre }) || nameSubset(n, p.nombre); });
+const advBase = st => (st.asesores && st.asesores.length) ? st.asesores.slice() : (st.asesoresSeed || []).slice();
+function advSyncOps(items, opts = {}) {
+    // items: [{ st, nombre, cedula, src: 'malla'|'dcr' }]; opts.mallaCover: Map storeId -> [nombres en la malla de esa tienda]
+    const by = (State.session && State.session.nombre) || '', at = Date.now(), upd = {}, log = { nuevos: [], reingresos: [], movidos: [] };
+    const U = st => (upd[st.id] = upd[st.id] || { st, asesores: advBase(st), cedulas: { ...(st.cedulas || {}) }, bajas: (st.bajas || []).slice(), reactivados: (st.reactivados || []).slice(), eliminados: (st.eliminados || []).slice(), ch: false });
+    const assignedIn = (st, p) => { const u = upd[st.id]; return (u ? u.asesores : advBase(st)).some(n => advLike({ alias: [n], cedula: (st.cedulas || {})[n] }, p)); };
+    items.forEach(p => {
+        const st = p.st; if (!st || isPseudoAdvisor(p.nombre)) return;
+        const elim = isElim(p.nombre, p.cedula), baja = isBaja(st, p.nombre, p.cedula);
+        if (p.src === 'dcr') {
+            if (elim || baja) return;
+            if ((opts._asg = opts._asg || State.stores.flatMap(o => storeAdvisors(o).filter(a => a.asignado))).some(a => advLike(a, p))) return;
+        }
+        const u = U(st);
+        if (!assignedIn(st, p)) { u.asesores.push(p.nombre); u.ch = true; (elim || baja ? log.reingresos : log.nuevos).push(`${p.nombre} (${st.tienda})`); if (opts._asg) opts._asg.push({ alias: [p.nombre], cedula: p.cedula, asignado: true }); }
+        if (p.cedula && advDigits(p.cedula).length >= 5 && !u.cedulas[p.nombre]) { u.cedulas[p.nombre] = advDigits(p.cedula); u.ch = true; }
+        if (p.src === 'malla' && (elim || baja)) {
+            // Reingreso: sale de retirados y eliminados en todas las tiendas y queda reactivado aquí
+            State.stores.forEach(o => { const v = (o.bajas || []).some(b => sameAdvisor(b, p)) || (o.eliminados || []).some(e => sameAdvisor(e, p)); if (!v && o.id !== st.id) return; const w = U(o); w.bajas = w.bajas.filter(b => !sameAdvisor(b, p)); w.eliminados = w.eliminados.filter(e => !sameAdvisor(e, p)); w.ch = true; });
+            u.reactivados = u.reactivados.filter(r => !sameAdvisor(r, p)).concat({ nombre: p.nombre, cedula: advDigits(p.cedula), at, by, por: 'malla' }); u.ch = true;
+        }
+        // Movido: estaba asignado en otra tienda de la malla y allá ya no aparece
+        if (p.src === 'malla' && opts.mallaCover) opts.mallaCover.forEach((names, sid) => {
+            if (sid === st.id) return; const o = storeById(sid); if (!o || !assignedIn(o, p)) return;
+            if (names.some(n => advLike({ alias: [n] }, p))) return;
+            const w = U(o); w.asesores = w.asesores.filter(n => !advLike({ alias: [n], cedula: (o.cedulas || {})[n] }, p)); w.ch = true; log.movidos.push(`${p.nombre} (${o.tienda} → ${st.tienda})`);
+        });
+    });
+    const ops = Object.values(upd).filter(u => u.ch).map(u => {
+        const data = { asesores: [...new Set(u.asesores)], cedulas: u.cedulas, bajas: u.bajas, reactivados: u.reactivados, eliminados: u.eliminados, isConfigured: true, updatedAt: at };
+        Object.assign(u.st, data); return { op: 'set', col: COL.stores, id: u.st.id, data, merge: true };
+    });
+    if (ops.length) resetAdvCache();
+    return { ops, log };
+}
+// Altas desde la data DCR recién cargada (mes en curso, tiendas del alcance)
+async function advSyncFromSnaps(snaps) {
+    if (!canWrite() || !State.session || State.session.type !== 'staff') return null;
+    const items = [];
+    Object.values(snaps || {}).forEach(sn => {
+        if (!sn || sn.month !== todayStr().slice(0, 7)) return;
+        Object.entries(sn.stores || {}).forEach(([sid, S]) => {
+            const st = storeById(sid); if (!st || !inScope(st.zona)) return;
+            Object.values(S.asesores || {}).forEach(x => { const dias = Object.keys(x.dr || {}).length; if ((x.total || 0) >= 2 || dias >= 2) items.push({ st, nombre: x.nombre, cedula: x.cedula, src: 'dcr', total: x.total || 0 }); });
+        });
+    });
+    items.sort((a, b) => b.total - a.total);           // si vendió en dos tiendas, queda en la que más vendió
+    const { ops, log } = advSyncOps(items);
+    if (!ops.length) return null;
+    await Data.batch(ops);
+    toast(`👥 ${log.nuevos.length} asesor(es) nuevo(s) desde la data DCR: ${log.nuevos.slice(0, 4).join(', ')}${log.nuevos.length > 4 ? '…' : ''}`, 'info', 7000);
+    return log;
+}
 const scopedZones = () => (isAllZones() ? State.zones.map(z => z.nombre) : myZones()).sort();
 // Meta del mes: el total fijado para la tienda o, si no hay, la suma de las metas por referencia.
 // Se escribe una sola vez y se mantiene hasta que alguien la cambie.

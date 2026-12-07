@@ -412,9 +412,15 @@ const MallaFile = (() => {
         });
         // Tiendas de una zona que vino en el archivo pero que no aparecen en él: se les quita la malla vieja
         State.stores.filter(st => zonasCon.has(st.zona) && inScope(st.zona) && !by[st.id] && st.malla).forEach(st => { st.malla = null; ops.push({ op: 'set', col: COL.stores, id: st.id, data: { malla: null, updatedAt: Date.now() }, merge: true }); });
+        // Asesores de la malla del mes: los nuevos quedan asignados a su PDV, los que reingresan se reactivan y los que cambiaron de tienda se mueven
+        const mes = todayStr().slice(0, 7), cover = new Map(), items = [];
+        Object.values(by).forEach(g => { const L = Object.entries(g.data).filter(([, d]) => Object.keys(d).some(f => f.slice(0, 7) === mes)).map(([n]) => n); if (!L.length) return; cover.set(g.st.id, L); L.forEach(n => items.push({ st: g.st, nombre: n, cedula: g.ced[n] || '', src: 'malla' })); });
+        const sync = typeof advSyncOps === 'function' ? advSyncOps(items, { mallaCover: cover }) : { ops: [], log: null };
+        // Las tiendas que se actualizan por la malla y por los asesores van en una sola escritura
+        sync.ops.forEach(o => { const prev = ops.find(x => x.col === COL.stores && x.id === o.id); if (prev) Object.assign(prev.data, o.data); else ops.push(o); });
         ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { malla: { file: fileName, at: Date.now(), by: me.nombre, tiendas: Object.keys(by).length } }, merge: true });
         const r = await Data.batch(ops);
-        return { tiendas: Object.keys(by).length, synced: r.synced };
+        return { tiendas: Object.keys(by).length, synced: r.synced, asesores: sync.log };
     }
     return { parse, match, apply };
 })();
@@ -509,7 +515,7 @@ registerModule('datos', (() => {
         $('#up-mal-ok').onclick = async e => {
             if (!canWrite()) return;
             busy(e.currentTarget, true);
-            try { const r = await MallaFile.apply(mal, malFile); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } toast(`Malla aplicada en ${r.tiendas} PDV${dn}`, 'ok', 6000); mal = null; malSheets = null; render(view); }
+            try { const r = await MallaFile.apply(mal, malFile); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } const L = r.asesores, an = L ? [L.nuevos.length ? `${L.nuevos.length} asesor(es) nuevo(s)` : '', L.reingresos.length ? `${L.reingresos.length} reingreso(s)` : '', L.movidos.length ? `${L.movidos.length} cambio(s) de tienda` : ''].filter(Boolean).join(', ') : ''; toast(`Malla aplicada en ${r.tiendas} PDV${an ? ' · ' + an : ''}${dn}`, 'ok', 8000); if (L && (L.nuevos.length || L.reingresos.length || L.movidos.length)) console.info('[Central] malla › asesores', L); mal = null; malSheets = null; render(view); }
             finally { busy(e.currentTarget, false); }
         };
     }

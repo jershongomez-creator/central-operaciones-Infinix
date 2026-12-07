@@ -297,10 +297,10 @@ function realUploadHTML() {
             const d = docOf(k), wks = [...new Set(RealData.monthWeeks(month).concat(Object.keys((d && d.weeks) || {}).filter(x => x !== 'MES')))].sort();
             const nOk = wks.filter(w => d && d.weeks && d.weeks[w]).length;
             return `<div class="up-real ${d ? 'on' : ''}"><div class="row between"><span>${realChainLogo(k, l, 'sm')}</span>${d ? `<i class="pill ok">✓ ${nOk} sem · ${Object.keys(d.stores || {}).length} PDV</i>` : '<i class="pill">Sin cargar</i>'}</div>
-            <div class="rl-list">${wks.map(w => {
+            <div class="rw-list">${wks.map(w => {
                 const W = d && d.weeks && d.weeks[w], R = RealData.weekDates(month, w), fut = R.desde > hoy;
-                return `<div class="rl-row ${W ? 'on' : ''}"><b>${w}</b><small>${fm(R.desde)} – ${fm(R.hasta)}</small>
-                    <span class="rl-st">${W ? `✓ ${sum(Object.values(W.stores || {}).map(x => sum(Object.values(x))))} uds · ${esc((W.by || '').split(' ')[0])}` : fut ? '<em>aún no</em>' : '<em class="r">falta</em>'}</span>
+                return `<div class="rw-row ${W ? 'on' : ''}"><b>${w}</b><small>${fm(R.desde)} – ${fm(R.hasta)}</small>
+                    <span class="rw-st">${W ? `✓ ${sum(Object.values(W.stores || {}).map(x => sum(Object.values(x))))} uds · ${esc((W.by || '').split(' ')[0])}` : fut ? '<em>aún no</em>' : '<em class="r">falta</em>'}</span>
                     ${fut ? '' : `<label class="btn ${W ? 'btn-ghost' : 'btn-dark'} xs" title="${W ? 'Reemplazar ' + w : 'Cargar ' + w}">${W ? '🔄' : '📂 Cargar'}<input type="file" data-real="${k}" data-rw="${w}" accept=".xlsx,.xls,.csv" hidden></label>`}
                     ${W ? `<button type="button" class="rl-wx" data-rwx="${k}|${w}" title="Quitar ${w}">✕</button>` : ''}</div>`;
             }).join('')}</div>

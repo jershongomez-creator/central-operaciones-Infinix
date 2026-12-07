@@ -6,7 +6,7 @@
 const PARCIAL_HORAS = ['1:00 p. m.', '3:00 p. m.', '5:00 p. m.', 'Otro'];
 const PARCIAL_ICO = { INFINIX: '🟢', XIAOMI: '🟠', SAMSUNG: '⚫', MOTOROLA: '🟣', TECNO: '🔵', HONOR: '⚪', OPPO: '🟢', REALME: '🟡', VIVO: '🔵', ZTE: '🔴', APPLE: '⚪' };
 registerModule('parcial', (() => {
-    let hora = '', view = null;
+    let hora = '', horaSel = '', view = null;
     const st = () => currentStore();
     const key = () => `opscore_parcial_${(st() || {}).id}_${todayStr()}`;
     const load = () => { try { return JSON.parse(localStorage.getItem(key())) || {}; } catch (e) { return {}; } };
@@ -16,7 +16,10 @@ registerModule('parcial', (() => {
 
     function render(v) {
         view = v; const s = st(); if (!s) { v.innerHTML = '<div class="card">Sesión de tienda no válida.</div>'; return; }
-        const d = load(); hora = d.hora || horaAuto();
+        // La hora del corte sale de la hora real (antes de las 2 p.m. = 1 p.m., antes de las 4 = 3 p.m., después = 5 p.m.),
+        // salvo que el asesor elija otra. Antes se quedaba guardada la del primer parcial y los de las 3 y 5 caían en la 1.
+        const d = load(); horaSel = ''; hora = horaAuto();
+        flushParc();
         const vig = (s.asesores || []).filter(a => !isBaja(s, a, (s.cedulas || {})[a])), ase = d.asesores || vig;
         v.innerHTML = `<section class="card">
             <div class="row"><span>${storeLogo(s)}</span><div><h2 class="h2">📊 Parcial de venta</h2><p class="mute">${esc(s.tienda)} · escribe lo que llevan vendido hoy y envíalo al grupo. Se guarda para el siguiente parcial.</p></div></div>
@@ -38,25 +41,64 @@ registerModule('parcial', (() => {
         </section>`;
         v.onclick = e => {
             const b = e.target.closest('.stp button'); if (b) { const i = $('input', b.parentElement); i.value = Math.max(0, int(i.value) + int(b.dataset.d)); upd(); return; }
-            const h = e.target.closest('[data-h]'); if (h) { hora = h.dataset.h === 'Otro' ? (prompt('¿De qué hora es el parcial? (ej. 11:00 a. m.)', '') || hora) : h.dataset.h; $$('[data-h]', v).forEach(x => x.classList.toggle('active', x.dataset.h === h.dataset.h)); upd(); }
+            const h = e.target.closest('[data-h]'); if (h) { hora = h.dataset.h === 'Otro' ? (prompt('¿De qué hora es el parcial? (ej. 11:00 a. m.)', '') || hora) : h.dataset.h; horaSel = hora; $$('[data-h]', v).forEach(x => x.classList.toggle('active', x.dataset.h === h.dataset.h)); upd(); }
         };
         v.oninput = upd; v.onchange = upd;
-        $('#pc-copy').onclick = async () => { const t = msg(); logEnvio('copiado'); try { await navigator.clipboard.writeText(t); toast('Mensaje copiado: pégalo en el grupo', 'ok'); } catch (e) { const r = document.createRange(); r.selectNodeContents($('#pc-msg')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Selecciona y copia el mensaje', 'info'); } };
-        $('#pc-wa').onclick = async () => { const t = msg(); if (navigator.share) { try { await navigator.share({ text: t }); logEnvio('whatsapp'); return; } catch (e) { if (e.name === 'AbortError') return; } } window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank'); logEnvio('whatsapp'); };
+        // El registro se hace ANTES de salir a WhatsApp: queda en el teléfono y sube a la nube (se reintenta solo si no hay señal)
+        $('#pc-copy').onclick = async () => { refreshHora(); const t = msg(); logEnvio('copiado'); try { await navigator.clipboard.writeText(t); toast('Mensaje copiado: pégalo en el grupo ✔ quedó registrado', 'ok'); } catch (e) { const r = document.createRange(); r.selectNodeContents($('#pc-msg')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { document.execCommand('copy'); toast('Mensaje copiado ✔ quedó registrado', 'ok'); } catch (e2) { toast('Selecciona y copia el mensaje', 'info'); } } };
+        $('#pc-wa').onclick = async () => {
+            refreshHora(); const t = msg(), undo = logEnvio('whatsapp', true);
+            if (navigator.share) { try { await navigator.share({ text: t }); confirmEnvio(); return; } catch (e) { if (e.name === 'AbortError') { undo(); return; } } }
+            confirmEnvio(); window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank');
+        };
+        // Copiado a mano (mantener presionado el mensaje y Copiar) también cuenta
+        const pre = $('#pc-msg'); if (pre) pre.oncopy = () => { refreshHora(); logEnvio('copiado'); };
         $('#pc-clear').onclick = () => { if (!confirm('¿Poner todo en cero para empezar el día?')) return; $$('#view input.num').forEach(i => { i.value = 0; }); upd(); };
         upd();
     }
-    // Auditoría: cada envío (WhatsApp) o copia del parcial queda en la nube con la hora real del envío
-    async function logEnvio(via) {
-        const s = st(); if (!s) return;
+    // Si el asesor no eligió la hora, se toma la del momento del envío (la pantalla pudo quedar abierta desde el corte anterior)
+    function refreshHora() { if (horaSel) return; const h = horaAuto(); if (h !== hora) { hora = h; $$('[data-h]', view || document).forEach(x => x.classList.toggle('active', x.dataset.h === h)); upd(); } }
+    // Auditoría: cada envío (WhatsApp) o copia del parcial queda con la hora real. Se guarda primero en el teléfono
+    // (cola local) y se sube con una escritura directa al corte (sin leer antes), así no se pierde aunque el asesor
+    // salga de inmediato a WhatsApp o no tenga señal: la cola se reintenta al volver a la app y cada minuto.
+    const QK = 'opscore_parc_queue', ENVK = (sid, f) => `opscore_parc_env_${sid}_${f}`;
+    const rq = () => { try { return JSON.parse(localStorage.getItem(QK)) || []; } catch (e) { return []; } };
+    const wq = q => { try { localStorage.setItem(QK, JSON.stringify(q.slice(-60))); } catch (e) { } };
+    let lastWait = null;
+    function logEnvio(via, wait) {
+        const s = st(); if (!s) return () => { };
         const d = collect(), f = todayStr(), tInf = sum(Object.values(d.inf)), tot = tInf + sum(Object.values(d.mar));
         const slot = PARCIAL_HORAS.slice(0, 3).includes(d.hora) ? d.hora : 'Otro', id = `parc_${s.id}_${f}`;
-        const prev = (await Data.get(COL.zoneReports, id).catch(() => null)) || {};
-        const env = { ...(prev.envios || {}) }, cur = env[slot];
-        // Si ya lo envió por WhatsApp, una copia posterior no cambia el registro; si antes solo copió, el envío lo actualiza
-        if (!(cur && cur.via === 'whatsapp' && via === 'copiado')) env[slot] = { via, at: Date.now(), hora: d.hora, inf: tInf, tot, n: (cur ? int(cur.n) : 0) + 1, asesores: d.asesores };
-        await Data.set(COL.zoneReports, id, { id, kind: 'parcial', storeId: s.id, zona: s.zona, tienda: s.tienda, fecha: f, envios: env, updatedAt: Date.now() }, true).catch(() => { });
+        let loc = {}; try { loc = JSON.parse(localStorage.getItem(ENVK(s.id, f))) || {}; } catch (e) { }
+        const cur = loc[slot];
+        // Si ya lo envió por WhatsApp, una copia posterior no cambia el registro
+        if (cur && cur.via === 'whatsapp' && via === 'copiado' && !cur.wait) return () => { };
+        const e = { via, at: Date.now(), hora: d.hora, inf: tInf, tot, n: (cur ? int(cur.n) : 0) + 1, asesores: d.asesores };
+        loc[slot] = e; try { localStorage.setItem(ENVK(s.id, f), JSON.stringify(loc)); } catch (x) { }
+        const item = { k: Date.now() + Math.random(), id, doc: { id, kind: 'parcial', storeId: s.id, zona: s.zona, tienda: s.tienda, fecha: f, envios: { [slot]: e }, updatedAt: Date.now() }, wait: !!wait, at: Date.now() };
+        const q = rq(); q.push(item); wq(q);
+        if (!wait) flushParc(); else lastWait = item.k;
+        return () => { wq(rq().filter(x => x.k !== item.k)); if (cur) loc[slot] = cur; else delete loc[slot]; try { localStorage.setItem(ENVK(s.id, f), JSON.stringify(loc)); } catch (x) { } };
     }
+    function confirmEnvio() { const k = lastWait; lastWait = null; wq(rq().map(x => x.k === k ? { ...x, wait: false } : x)); flushParc(); }
+    let flushing = false;
+    async function flushParc() {
+        if (flushing) return; flushing = true;
+        try {
+            // Un envío "en espera" (se abrió WhatsApp y la app se cerró antes de volver) cuenta como enviado al minuto
+            const q = rq().map(x => x.wait && Date.now() - x.at > 60000 ? { ...x, wait: false } : x); wq(q);
+            for (const it of q.filter(x => !x.wait)) {
+                const r = await Data.set(COL.zoneReports, it.id, it.doc, true).catch(err => ({ synced: false, error: err.message }));
+                if (r && (r.synced || !Data.hasCloud())) wq(rq().filter(x => x.k !== it.k));
+            }
+        } finally { flushing = false; }
+    }
+    try {
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(flushParc, 1500); });
+        addEventListener('online', () => flushParc());
+        setInterval(() => { if (rq().length) flushParc(); }, 60000);
+        setTimeout(() => flushParc(), 8000);
+    } catch (e) { }
     const stp = (id, v) => `<div class="stp"><button type="button" data-d="-1">−</button><input class="input num" type="number" inputmode="numeric" min="0" id="${id}" value="${int(v)}"><button type="button" data-d="1">+</button></div>`;
     function collect() {
         const s = st(), inf = Object.fromEntries(refs(s).map(m => [m.key, int(($('#pc-m-' + m.key) || {}).value)])), mar = Object.fromEntries(BRANDS.filter(b => b !== 'INFINIX').map(b => [b, int(($('#pc-b-' + b) || {}).value)]));

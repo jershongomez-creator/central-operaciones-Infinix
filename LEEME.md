@@ -321,6 +321,12 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - Esas ventas no cuentan para ningún día: el día a día y la venta cero siguen igual (fecha de carga desde las 00:00), ni el 30 ni el 1 las muestran. Se guardan como el "día 00" del mes siguiente (`dias['00']`, `dr['2026-12-00']`). Los demás días del mes no cambian.
 - Al cargar la data, el estado dice cuántas unidades entraron por ese traspaso.
 
+## 5w. Novedades v1.24.0 · asesores, parciales e interfaz
+- **Altas automáticas de asesores.** Al cargar la **malla del mes**, cada promotor con turnos queda asignado a su PDV; si estaba retirado o eliminado, reingresa; si cambió de tienda, se mueve (sale de la tienda donde la malla ya no lo pone). Al cargar la **data DCR**, quien vende 2 o más unidades en un PDV y no está asignado en ninguna tienda se agrega a esa tienda (nunca revive a un retirado o eliminado).
+- **🗑️ Eliminar asesor** (Gestión › Asesores): el nombre desaparece de toda la app (asesores, ranking, radar, calculadora, parciales), pero lo que vendió sigue sumando a la tienda, la zona y el cierre de mes. Se puede **Restaurar** desde la lista "Eliminados". **Retirar** lo deja en la lista como retirado. Agregarlo a mano o que vuelva en la malla lo reingresa.
+- **Parciales**: el corte se toma de la hora real (1, 3 o 5 p. m.) o del que elija el asesor; copiar, copiar a mano el texto o enviar por WhatsApp registra el envío al instante; si no hay señal, queda en cola y sube al volver. Cancelar el menú de compartir no registra nada.
+- **Interfaz**: el radar de asesores vuelve a verse bien (un nombre de clase de la data real lo pisaba), pestañas que bajan de línea, encabezado de zona y Gestión › Asesores en tarjetas en el celular, auditoría de cierres deslizable.
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).

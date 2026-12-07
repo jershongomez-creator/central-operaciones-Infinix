@@ -667,7 +667,7 @@ details.acc[open] > summary { margin-bottom: 10px; }
 @media (max-width: 560px) { .ct-capa { grid-template-columns: 1fr 1fr; } .ct-vs { grid-template-columns: 30px 1fr 70px 34px 54px; } .ct-weeks { gap: 6px; } .ct-wk em { display: none; } }
 .modal-x { z-index: 20; box-shadow: 0 1px 4px rgba(15,23,42,.15); width: 40px; height: 40px; } .fa-ui .fa-head { padding-right: 44px; }
 /* v1.7 · Análisis de zona en pestañas */
-.ztabs { position: sticky; top: 0; z-index: 30; display: flex; gap: 4px; overflow-x: auto; background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 5px; margin: 6px 0 12px; box-shadow: 0 4px 14px rgba(15,23,42,.06); }
+.ztabs { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 4px; overflow-x: visible; background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 5px; margin: 6px 0 12px; box-shadow: 0 4px 14px rgba(15,23,42,.06); }
 .ztab { flex: 1 0 auto; border: 0; background: none; padding: 10px 14px; border-radius: 10px; font-weight: 800; font-size: 14px; color: #475569; cursor: pointer; white-space: nowrap; }
 .ztab.on { background: #0F172A; color: #fff; }
 .mini-list { display: grid; gap: 6px; margin-top: 8px; }
@@ -1015,7 +1015,7 @@ tr.vs-inf td { background: #F0FDF4; } tr.vs-inf td b { color: #047857; }
 .tab-ic { font-style: normal; }
 #bnav { display: none; }
 .hub-back { display: inline-block; margin: -4px 0 6px; padding: 4px 0; font-weight: 800; }
-.zhead .zh-top { display: flex; align-items: center; gap: 10px; }
+.zhead .zh-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .zhead .zh-top > .grow { min-width: 180px; }
 .zh-scope { margin: 2px 0 0; font-weight: 800; color: #0F766E; font-size: 13px; letter-spacing: .02em; text-transform: uppercase; }
 .zh-status { margin: 8px 0 0; font-size: 12.5px; }
 .zh-opts { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
@@ -1138,10 +1138,10 @@ li.ei-ret-li { background: #FEF2F2; border-radius: 8px; padding: 2px 6px; }
 .cvr .cv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .cvr .cv-adr .ring-c b { font-size: 22px !important; line-height: 1; } .cvr .cv-adr .ring-c small { font-size: 10.5px !important; }
 .up-real-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.rl-list { display: flex; flex-direction: column; gap: 4px; }
-.rl-row { display: grid; grid-template-columns: 38px 1fr auto auto auto; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 8px; background: #F8FAFC; font-size: 12px; }
-.rl-row.on { background: #DCFCE7; } .rl-row b { font-weight: 900; } .rl-row small { color: #64748B; white-space: nowrap; }
-.rl-row .rl-st { font-size: 11px; font-weight: 700; color: #15803D; white-space: nowrap; } .rl-row .rl-st em { font-style: normal; color: #94A3B8; } .rl-row .rl-st em.r { color: #DC2626; }
+.rw-list { display: flex; flex-direction: column; gap: 4px; }
+.rw-row { display: grid; grid-template-columns: 38px 1fr auto auto auto; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 8px; background: #F8FAFC; font-size: 12px; }
+.rw-row.on { background: #DCFCE7; } .rw-row b { font-weight: 900; } .rw-row small { color: #64748B; white-space: nowrap; }
+.rw-row .rw-st { font-size: 11px; font-weight: 700; color: #15803D; white-space: nowrap; } .rw-row .rw-st em { font-style: normal; color: #94A3B8; } .rw-row .rw-st em.r { color: #DC2626; }
 .btn.xs { padding: 4px 8px; font-size: 11.5px; min-height: 0; border-radius: 8px; }
 .rl-slot { background: #0F172A; color: #fff; padding: 1px 6px; border-radius: 6px; }
 .err-box { border-color: #FCA5A5 !important; background: #FEF2F2 !important; }
@@ -1152,9 +1152,26 @@ li.ei-ret-li { background: #FEF2F2; border-radius: 8px; padding: 2px 6px; }
 .m1-sync.ok { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
 .m1-sync.wait { background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; } .m1-sync .btn-sm { margin-left: 6px; padding: 4px 10px; font-size: 12px; }
 .ev-dir { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #F8FAFC; border: 1px dashed #CBD5E1; font-size: 13px; }
-.zh-month { display: flex; align-items: center; gap: 4px; } .zh-month select { padding: 6px 8px; font-weight: 800; max-width: 190px; }
+.zh-month { display: flex; align-items: center; gap: 4px; } .zh-month select { padding: 6px 8px; font-weight: 800; min-width: 210px; max-width: 100%; }
+@media (max-width: 760px) { .zhead .zh-top > .grow { flex: 1 1 0; min-width: 0; } .zh-month { order: 3; flex: 1 0 100%; } .zh-month select { width: 100%; min-width: 0; } }
 .zc-up { color: #15803D; white-space: nowrap; } .zc-dn { color: #DC2626; white-space: nowrap; }
 .zc-bar { height: 10px; background: #F1F5F9; border-radius: 6px; min-width: 80px; overflow: hidden; } .zc-bar i { display: block; height: 100%; background: #00C853; border-radius: 6px; }
 .zc-log { margin: 0; padding-left: 4px; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .ei-full { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 8px; }
 .ei-full > div { display: flex; flex-direction: column; gap: 3px; background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
+.adv-del { padding: 4px 8px !important; } .adv-elim { margin-top: 12px; border-top: 1px dashed #CBD5E1; padding-top: 8px; } .adv-elim summary { cursor: pointer; font-weight: 800; } .adv-elim .row { padding: 6px 0; border-bottom: 1px solid #F1F5F9; }
+/* Gestión › Asesores en el celular: cada asesor en una tarjeta (sin columnas apretadas) */
+@media (max-width: 760px) {
+  .adv-tbl thead { display: none; }
+  .adv-tbl, .adv-tbl tbody { display: block; width: 100%; }
+  .adv-tbl tr { display: grid; grid-template-columns: auto auto 1fr; gap: 6px 10px; align-items: center; padding: 10px 2px; border-bottom: 1px solid #EEF2F7; }
+  .adv-tbl tr.grp { display: block; padding: 12px 2px 6px; background: #F8FAFC; border-radius: 10px; margin-top: 8px; }
+  .adv-tbl td { padding: 0 !important; border: 0 !important; text-align: left !important; background: none !important; }
+  .adv-tbl td:nth-child(1) { grid-column: 1 / -1; }
+  .adv-tbl tr:not(.grp) td:nth-child(2)::before { content: 'Venta '; color: #64748B; font-size: 12px; }
+  .adv-tbl td:nth-child(3) input { width: 92px; }
+  .adv-tbl td:nth-child(4) { justify-self: end; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+  .adv-tbl td:nth-child(5) { grid-column: 1 / -1; } .adv-tbl td:nth-child(5) select { width: 100%; }
+}
+/* Auditoría de cierres: la tabla se desliza de lado en el celular en vez de apretar los días faltantes en una columna */
+#m4-aud-t { min-width: 860px; } .aud-days { min-width: 200px; }

@@ -91,18 +91,19 @@ registerModule('admin', (() => {
                     <td class="l"><b>${esc(a.nombre)}</b> ${typeof DayStatus !== 'undefined' ? DayStatus.chip(DayStatus.ofAdvisor(st, a.nombre)) + `<button class="nv-dot" title="Registrar novedad" data-nvd="${esc(st.id)}|${esc(a.nombre)}">⚑</button>` : ''}${a.home ? `<br><small class="mute">apoyo · su meta está en ${esc(a.homeTienda)}</small>` : ''}</td>
                     <td>${a.total || 0}</td>
                     <td><input class="input num" type="number" min="0" inputmode="numeric" data-am="${esc(a.nombre)}" data-sid="${esc(st.id)}" value="${k ? int(st.metasAsesor[k]) : ''}" placeholder="reparto" ${a.activo && canTarget() ? '' : 'disabled'}></td>
-                    <td>${!a.asignado && a.activo ? `<i class="pill plan" title="Aparece en la data de esta tienda pero no está asignado al PDV: sus unidades suman a la tienda">No asignado</i> <button class="btn btn-ghost sm" data-a="adv-assign" data-sid="${esc(st.id)}" data-n="${esc(a.nombre)}">Asignar</button>` : a.activo ? '<i class="pill ok">Activo</i>' : '<i class="pill off">Retirado</i>'} ${a.asignado || !a.activo ? `<button class="btn btn-ghost sm" data-a="adv-toggle" data-sid="${esc(st.id)}" data-n="${esc(a.nombre)}">${a.activo ? 'Retirar' : 'Reactivar'}</button>` : ''}</td>
+                    <td>${!a.asignado && a.activo ? `<i class="pill plan" title="Aparece en la data de esta tienda pero no está asignado al PDV: sus unidades suman a la tienda">No asignado</i> <button class="btn btn-ghost sm" data-a="adv-assign" data-sid="${esc(st.id)}" data-n="${esc(a.nombre)}">Asignar</button>` : a.activo ? '<i class="pill ok">Activo</i>' : '<i class="pill off">Retirado</i>'} ${a.asignado || !a.activo ? `<button class="btn btn-ghost sm" data-a="adv-toggle" data-sid="${esc(st.id)}" data-n="${esc(a.nombre)}">${a.activo ? 'Retirar' : 'Reactivar'}</button>` : ''} <button class="btn btn-ghost sm adv-del" title="Eliminar: el nombre desaparece de la app; lo que vendió sigue sumando a la tienda y la zona" data-a="adv-del" data-sid="${esc(st.id)}" data-n="${esc(a.nombre)}">🗑️</button></td>
                     <td><select class="input" data-amove="${esc(a.nombre)}" data-sid="${esc(st.id)}" ${a.activo ? '' : 'disabled'}><option value="">Mover a…</option>${scopedStoresAll().filter(x => x.id !== st.id && x.zona === st.zona).map(x => `<option value="${esc(x.id)}">${esc(x.tienda)}</option>`).join('')}</select></td></tr>`; }).join('')
                     || '<tr><td colspan="5" class="l mute">Sin asesores registrados.</td></tr>');
         }).join('');
         return `<section class="card">
             <div class="row between wrap"><h3 class="h3">Asesores · ${esc(aZona)} (${n})</h3><button class="btn btn-primary" data-a="adv-add">➕ Agregar asesor</button></div>
-            <p class="mute">La lista llega sola con la data DCR y el seguimiento de metas. Aquí la corriges a mano: <b>meta del mes</b> (vacío = se reparte el target de la tienda), <b>retirar</b> (sale de rankings, calculadora y evaluaciones; sus unidades siguen sumando a la tienda), <b>reactivar</b> y <b>mover</b> a otra tienda. Se guarda al cambiar cada dato.</p>
+            <p class="mute">Los asesores se agregan solos: con la <b>malla</b> del mes (quien aparece con turnos en un PDV queda asignado ahí; si estaba retirado o eliminado, reingresa; si cambió de tienda, se mueve) y con la <b>data DCR</b> del mes (quien vende en un PDV y no está asignado en ninguna tienda). Aquí lo corriges a mano: <b>meta del mes</b> (vacío = se reparte el target de la tienda), <b>retirar</b> (queda en la lista como retirado), <b>🗑️ eliminar</b> (el nombre desaparece de toda la app), <b>reactivar</b> y <b>mover</b>. En los dos casos lo que vendió sigue sumando a la tienda, la zona y el cierre del mes.</p>
             <div class="row wrap" style="gap:8px;margin:8px 0 12px">
                 ${zs.length > 1 ? `<select class="input" id="as-fzona">${zs.map(z => `<option value="${esc(z)}" ${aZona === z ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>` : ''}
                 <input class="input grow" id="as-fq" placeholder="Buscar asesor o tienda…" value="${esc(aQ)}">
             </div>
-            <div class="tbl-scroll"><table class="tbl compact adv-tbl"><thead><tr><th>Asesor</th><th>Venta mes</th><th>Meta mes</th><th>Estado</th><th>Tienda</th></tr></thead><tbody>${blocks || '<tr><td colspan="5">Sin tiendas en esta zona.</td></tr>'}</tbody></table></div></section>`;
+            <div class="tbl-scroll"><table class="tbl compact adv-tbl"><thead><tr><th>Asesor</th><th>Venta mes</th><th>Meta mes</th><th>Estado</th><th>Tienda</th></tr></thead><tbody>${blocks || '<tr><td colspan="5">Sin tiendas en esta zona.</td></tr>'}</tbody></table></div>
+            ${(() => { const E = stores.flatMap(st => (st.eliminados || []).map(e => ({ ...e, st }))); return E.length ? `<details class="adv-elim"><summary>🗑️ Eliminados de ${esc(aZona)} (${E.length})</summary><p class="hint">No aparecen en ninguna parte de la app; sus unidades siguen en la tienda y la zona. Si reingresa, restáuralo o agrégalo de nuevo (también vuelve solo si aparece en la malla).</p>${E.map(e => `<div class="row between"><span><b>${esc(e.nombre)}</b> <small class="mute">${esc(e.st.tienda)} · ${esc(fechaHora(e.at))}${e.by ? ' · ' + esc(e.by) : ''}</small></span><button class="btn btn-ghost sm" data-a="adv-undel" data-sid="${esc(e.st.id)}" data-n="${esc(e.nombre)}">Restaurar</button></div>`).join('')}</details>` : ''; })()}</section>`;
     }
     const saveStore = async (st, upd, fields) => {
         if (!canWrite()) return false;
@@ -170,7 +171,10 @@ registerModule('admin', (() => {
             if (!st || nombre.length < 5) { const e = $('#aa-err', m); e.textContent = 'Elige la tienda y escribe nombre y apellido.'; e.hidden = false; return; }
             const tm = { ...(st.metasAsesor || {}) }; if (meta !== '') tm[nombre] = int(meta);
             const hc = { ...(st.hc || {}) }, nAct = activeAdvisors(st).length + 1; if (canTarget() && (+hc.INFINIX || 0) < nAct) hc.INFINIX = nAct;
-            await saveStore(st, { asesores: [...new Set([...assigned(st), nombre])], metasAsesor: Object.keys(tm).length ? tm : null, bajas: (st.bajas || []).filter(b => !sameAdvisor(b, { nombre })), hc, isConfigured: true }, ['asesores', 'metasAsesor', 'hc']);
+            // Reingreso: si estaba eliminado en cualquier tienda, vuelve
+            for (const S of State.stores.filter(S => S.id !== st.id && (S.eliminados || []).some(e => sameAdvisor(e, { nombre })))) await saveStore(S, { eliminados: S.eliminados.filter(e => !sameAdvisor(e, { nombre })) });
+            await saveStore(st, { asesores: [...new Set([...assigned(st), nombre])], metasAsesor: Object.keys(tm).length ? tm : null, bajas: (st.bajas || []).filter(b => !sameAdvisor(b, { nombre })), eliminados: (st.eliminados || []).filter(e => !sameAdvisor(e, { nombre })), hc, isConfigured: true }, ['asesores', 'metasAsesor', 'hc']);
+            resetAdvCache();
             closeModal(m); toast(`${nombre} agregado a ${st.tienda}`, 'ok'); paint();
         };
     }
@@ -406,6 +410,25 @@ registerModule('admin', (() => {
             const base = (st.asesores && st.asesores.length) ? st.asesores : (st.asesoresSeed || []);
             if (!await saveStore(st, { asesores: [...new Set([...base, adv.nombre])] }, ['asesores'])) return;
             toast(`${adv.nombre} asignado a ${st.tienda}`, 'ok'); return paint();
+        }
+        if (a === 'adv-del') {
+            const st = storeById(b.dataset.sid), adv = st && advByName(st, b.dataset.n); if (!adv) return;
+            if (!await confirmBox(`¿Eliminar a ${adv.nombre}? Su nombre deja de aparecer en toda la app (listas, rankings, calculadora, evaluaciones y gestión). Lo que vendió (${adv.total || 0} uds este mes) sigue sumando a ${st.tienda}, a la zona y al cierre del mes.`, 'Eliminar')) return;
+            const same = n => adv.alias.some(x => sameAdvisor({ nombre: x, cedula: adv.cedula }, { nombre: n.nombre || n, cedula: n.cedula }));
+            const at = Date.now(), ops = [];
+            State.stores.filter(S => S.id === st.id || assigned(S).some(n => same({ nombre: n })) || (S.bajas || []).some(x => same(x))).forEach(S => {
+                const fm = { ...(S.metasAsesor || {}) }; Object.keys(fm).forEach(k => { if (same({ nombre: k })) delete fm[k]; });
+                const upd = { updatedAt: at, asesores: assigned(S).filter(n => !same({ nombre: n })), bajas: (S.bajas || []).filter(x => !same(x)), metasAsesor: Object.keys(fm).length ? fm : null };
+                if (S.id === st.id) upd.eliminados = (S.eliminados || []).filter(x => !same(x)).concat({ nombre: adv.nombre, cedula: adv.cedula || '', nombres: adv.alias, at, by: me().nombre });
+                Object.assign(upd, markManual(S, ['asesores'])); Object.assign(S, upd); ops.push({ op: 'set', col: COL.stores, id: S.id, data: upd, merge: true });
+            });
+            await Data.batch(ops); resetAdvCache();
+            toast(`${adv.nombre} eliminado: sus unidades siguen sumando a ${st.tienda}`, 'ok', 5000); return paint();
+        }
+        if (a === 'adv-undel') {
+            const st = storeById(b.dataset.sid); if (!st) return; const n = b.dataset.n;
+            await saveStore(st, { eliminados: (st.eliminados || []).filter(e => e.nombre !== n) }); resetAdvCache();
+            toast(`${n} restaurado. Si sigue en la tienda, asígnalo o agrégalo.`, 'ok'); return paint();
         }
         if (a === 'adv-toggle') {
             const st = storeById(b.dataset.sid), adv = st && advByName(st, b.dataset.n); if (!adv) return;

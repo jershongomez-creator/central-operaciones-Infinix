@@ -1095,7 +1095,10 @@ registerModule('zona', (() => {
     async function persistSnaps() {
         if (!fresh) return { synced: true };
         const r = await ZoneData.saveAll(snaps, { corte, fileName });
-        fresh = false; return r;
+        fresh = false;
+        // Asesores nuevos que aparecen vendiendo en la data del mes en curso: se asignan solos a su PDV
+        if (r && !r.error && typeof advSyncFromSnaps === 'function') advSyncFromSnaps(snaps).then(l => { if (l && $('#z-out')) refresh(); }).catch(e => console.warn('altas DCR', e));
+        return r;
     }
     async function persist() {
         const r = await persistSnaps();
