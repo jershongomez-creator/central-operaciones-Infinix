@@ -247,7 +247,27 @@ const RealData = (() => {
         const pos = inf > 0 ? rank.findIndex(([b]) => b === 'INFINIX') + 1 : null;
         return { tot, inf, share: tot ? inf / tot : null, pos, rank };
     }
-    return { parse, match, save, removeWeek, load, ensure, forStore, shareOf, docsFor, weeksOf, weekRange, brandOf, refName, weekDates, monthWeeks, forWeek, wkKey };
+    // Reporte con la data en el modelo de datos de Power Pivot (WOM "Reporte_Equipos_PRE_CIERRE": las hojas solo traen
+    // tablas dinámicas; cada venta está en la tabla DEVICES). Se lee el modelo y se arma una hoja plana para parse().
+    // Equipos = SMARTPHONE + BUNDLE (celular con obsequio); fuera accesorios, ventas no exitosas y canceladas.
+    const MODEL_COLS = ['CONSULTOR_ALMACEN_NOMBRE', 'MODELO_MARCA', 'MARCA', 'MODELO_TIPO', 'PRODUCTO', 'MODELO', 'FECHA_FACTURA', 'FECHA_VENTA', 'TIPO_VENTA', 'ESTADO_ORDEN'];
+    async function fromModel(file) {
+        if (typeof XLDM === 'undefined' || !/\.xls[xmb]$/i.test(file.name || '')) return null;
+        const item = await XLDM.itemDataOf(file); if (!item) return null;
+        const T = XLDM.readTable(item, 'DEVICES', MODEL_COLS); if (!T.n) return null;
+        const has = c => T.rows.some(r => r[c] != null);
+        if (!has('CONSULTOR_ALMACEN_NOMBRE')) return null;
+        const fc = has('FECHA_FACTURA') ? 'FECHA_FACTURA' : 'FECHA_VENTA', bc = has('MODELO_MARCA') ? 'MODELO_MARCA' : 'MARCA', pc = has('PRODUCTO') ? 'PRODUCTO' : 'MODELO';
+        const rows = [[`TIENDA (CONSULTOR_ALMACEN_NOMBRE)`, `MARCA (${bc})`, `DESCRIPCION (${pc})`, `FECHA VENTA (${fc})`]];
+        let fuera = 0; const conTipo = has('MODELO_TIPO');
+        T.rows.forEach(r => {
+            const tipo = String(r.MODELO_TIPO || '').toUpperCase();
+            if ((conTipo && !/SMARTPHONE|BUNDLE|CELULAR|EQUIPO/.test(tipo)) || /NO EXITOSA/i.test(r.TIPO_VENTA || '') || /CANCELAD/i.test(r.ESTADO_ORDEN || '')) { fuera++; return; }
+            const f = r[fc]; rows.push([r.CONSULTOR_ALMACEN_NOMBRE || '', r[bc] || '', r[pc] || r.MODELO || '', f]);
+        });
+        return [{ name: `Modelo de datos · DEVICES (${T.n} ventas, ${fuera} accesorios/no exitosas fuera)`, rows, model: true }];
+    }
+    return { parse, match, save, removeWeek, load, ensure, forStore, shareOf, docsFor, weeksOf, weekRange, brandOf, refName, weekDates, monthWeeks, forWeek, wkKey, fromModel };
 })();
 
 // Lo que más vende cada marca en una tienda (data real): para comparativos, role play y focos de ataque
@@ -301,11 +321,11 @@ function realUploadHTML() {
                 const W = d && d.weeks && d.weeks[w], R = RealData.weekDates(month, w), fut = R.desde > hoy;
                 return `<div class="rw-row ${W ? 'on' : ''}"><b>${w}</b><small>${fm(R.desde)} – ${fm(R.hasta)}</small>
                     <span class="rw-st">${W ? `✓ ${sum(Object.values(W.stores || {}).map(x => sum(Object.values(x))))} uds · ${esc((W.by || '').split(' ')[0])}` : fut ? '<em>aún no</em>' : '<em class="r">falta</em>'}</span>
-                    ${fut ? '' : `<label class="btn ${W ? 'btn-ghost' : 'btn-dark'} xs" title="${W ? 'Reemplazar ' + w : 'Cargar ' + w}">${W ? '🔄' : '📂 Cargar'}<input type="file" data-real="${k}" data-rw="${w}" accept=".xlsx,.xls,.csv" hidden></label>`}
+                    ${fut ? '' : `<label class="btn ${W ? 'btn-ghost' : 'btn-dark'} xs" title="${W ? 'Reemplazar ' + w : 'Cargar ' + w}">${W ? '🔄' : '📂 Cargar'}<input type="file" data-real="${k}" data-rw="${w}" accept=".xlsx,.xlsm,.xls,.csv" hidden></label>`}
                     ${W ? `<button type="button" class="rl-wx" data-rwx="${k}|${w}" title="Quitar ${w}">✕</button>` : ''}</div>`;
             }).join('')}</div>
             ${d && d.weeks && d.weeks.MES ? `<small class="hint">Hay una carga sin fechas (${esc(d.weeks.MES.file || '')}) que cuenta en el mes.</small>` : ''}
-            <label class="btn btn-ghost xs" title="Un archivo con varias semanas: cada fila cae en su semana por la fecha">📂 Archivo con varias semanas<input type="file" data-real="${k}" accept=".xlsx,.xls,.csv" hidden></label></div>`;
+            <label class="btn btn-ghost xs" title="Un archivo con varias semanas: cada fila cae en su semana por la fecha">📂 Archivo con varias semanas<input type="file" data-real="${k}" accept=".xlsx,.xlsm,.xls,.csv" hidden></label></div>`;
         }).join('')}</div>
         <div id="up-real-out"></div></section>`;
 }
@@ -329,7 +349,7 @@ async function onRealFile(chain, file, after, slot) {
     try {
         let sheets;
         if (/\.(csv|txt)$/i.test(file.name)) { const P0 = await ZoneData.readFile(file); sheets = [{ name: 'csv', rows: [P0.headers].concat(P0.rows) }]; }
-        else sheets = await XL.sheets(file, prog);
+        else sheets = (await RealData.fromModel(file).catch(e => { console.warn('modelo de datos', e); return null; })) || await XL.sheets(file, prog);
         const P0 = RealData.parse(sheets, chain);
         const month = slot ? slot.ym : todayStr().slice(0, 7);
         const P = RealData.match(slot ? RealData.forWeek(P0, slot.ym, slot.w) : P0);

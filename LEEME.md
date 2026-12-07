@@ -327,6 +327,11 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - **Parciales**: el corte se toma de la hora real (1, 3 o 5 p. m.) o del que elija el asesor; copiar, copiar a mano el texto o enviar por WhatsApp registra el envío al instante; si no hay señal, queda en cola y sube al volver. Cancelar el menú de compartir no registra nada.
 - **Interfaz**: el radar de asesores vuelve a verse bien (un nombre de clase de la data real lo pisaba), pestañas que bajan de línea, encabezado de zona y Gestión › Asesores en tarjetas en el celular, auditoría de cierres deslizable.
 
+## 5x. Novedades v1.25.0 · data real de WOM (Power Pivot)
+- El reporte de WOM **Reporte_Equipos_PRE_CIERRE.xlsm** se carga tal cual en Cargar datos › Data real › WOM › **📂 Archivo con varias semanas**. Sus hojas solo traen tablas dinámicas; la app lee la venta fila por fila del **modelo de datos** del libro (tabla DEVICES), en el teléfono, sin abrir Excel (`opscore-xldm.js`).
+- Columnas: tienda = `CONSULTOR_ALMACEN_NOMBRE`, marca = `MODELO_MARCA`, referencia = `PRODUCTO`, día = `FECHA_FACTURA`. Cuentan como equipo **SMARTPHONE y BUNDLE** (celular con obsequio); quedan fuera accesorios (Movisun, 1 Hora), ventas no exitosas (nota crédito) y canceladas.
+- Cada venta cae en su semana por la fecha de factura (la semana es del mes de su jueves: el 1 de noviembre cuenta en W44 de octubre y el 30 en W49 de diciembre). Solo se guardan las tiendas WOM que están en la app.
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).
