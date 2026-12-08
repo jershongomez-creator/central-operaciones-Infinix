@@ -110,7 +110,7 @@ registerModule('admin', (() => {
         upd.updatedAt = Date.now(); if (fields && fields.length) Object.assign(upd, markManual(st, fields));
         Object.assign(st, upd); await Data.set(COL.stores, st.id, upd, true); return true;
     };
-    const advByName = (st, n) => storeAdvisors(st).find(a => a.nombre === n);
+    const advByName = (st, n, sinAsignar) => { const L = storeAdvisors(st).filter(a => a.nombre === n); return (sinAsignar && L.find(a => !a.asignado)) || L[0]; };
     // Retiro del asesor: motivo, novedad en la zona y baja en TODAS las tiendas donde aparezca (asignado o en la data).
     // Sus unidades siguen sumando a la tienda, la zona y los reportes; su nombre deja de salir en listas, rankings y tiendas.
     const RETIRO_MOTIVOS = ['Renuncia voluntaria', 'Finalización de contrato', 'Terminación de contrato por la empresa', 'Traslado / cambio de marca', 'Otro'];
@@ -406,9 +406,11 @@ registerModule('admin', (() => {
         if (a === 'store-pass') return passForm(storeById(id));
         if (a === 'adv-add') return advAddForm();
         if (a === 'adv-assign') {
-            const st = storeById(b.dataset.sid), adv = st && advByName(st, b.dataset.n); if (!adv) return;
+            const st = storeById(b.dataset.sid), adv = st && advByName(st, b.dataset.n, true); if (!adv) return;
             const base = (st.asesores && st.asesores.length) ? st.asesores : (st.asesoresSeed || []);
-            if (!await saveStore(st, { asesores: [...new Set([...base, adv.nombre])] }, ['asesores'])) return;
+            // Si ya está en la lista con otra cédula, se deja la de la data para que los dos registros queden como uno solo
+            const upd = { asesores: [...new Set([...base, adv.nombre])] }; if (adv.cedula) upd.cedulas = { ...(st.cedulas || {}), [adv.nombre]: adv.cedula };
+            if (!await saveStore(st, upd, ['asesores'])) return;
             toast(`${adv.nombre} asignado a ${st.tienda}`, 'ok'); return paint();
         }
         if (a === 'adv-del') {

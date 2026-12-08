@@ -545,12 +545,14 @@ function openChainPicker(opts = {}) {
 // Un asesor que renuncia puede seguir apareciendo en la data. Se marca como retirado en la tienda: sale de
 // rankings, HC, calculadora y evaluaciones, pero sus unidades siguen sumando a la venta de la tienda y la zona.
 const advNameKey = n => slug(n).split('_').filter(Boolean).sort().join('_');
-const advDigits = c => String(c || '').replace(/\D/g, '');
+// Solo números de cédula: un código con letras (ej. el código DCR "CO2026446") no es cédula y no se usa para cruzar
+const advDigits = c => { const t = String(c || '').trim(); return /[a-z]/i.test(t.replace(/^(C\.?\s*C|C\.?\s*E|T\.?\s*I|P\.?\s*P\.?\s*T)\.?\s*[:#.-]?\s*(?=\d)/i, '')) ? '' : t.replace(/\D/g, ''); };
 // Dos registros son la misma persona si comparten cédula o si su nombre (o algún alias con el que se unieron) coincide sin importar el orden
 const sameAdvisor = (a, b) => {
     const ca = advDigits(a.cedula), cb = advDigits(b.cedula);
-    if (ca.length >= 5 && cb.length >= 5) return ca === cb;
+    if (ca.length >= 5 && cb.length >= 5 && ca === cb) return true;
     const ka = [a.nombre, ...(a.nombres || [])].map(advNameKey).filter(Boolean), kb = [b.nombre, ...(b.nombres || [])].map(advNameKey).filter(Boolean);
+    if (ca.length >= 5 && cb.length >= 5) return ka.some(k => k.split('_').length >= 3 && kb.includes(k));   // cédulas distintas (una mal digitada en la malla o la data): mismo nombre completo = misma persona
     return ka.some(k => kb.includes(k));
 };
 // "Mariana Hoyos" y "Mariana Hoyos Sepulveda" (data) son la misma persona al unir la lista de la tienda con la data
@@ -616,7 +618,7 @@ const activeAdvisors = st => storeAdvisors(st).filter(a => a.activo && !a.home &
 //    (reingreso). Si estaba asignado en otra tienda que también viene en la malla y allá ya no aparece, se mueve.
 // 2) DATA DCR del mes en curso: quien vende en un PDV (2 o más unidades) y no está asignado en ninguna tienda, se asigna
 //    a ese PDV. La data nunca reactiva a un retirado ni a un eliminado (eso lo hace la malla o un líder a mano).
-const advLike = (a, p) => a.alias.some(n => { const ca = advDigits(a.cedula), cp = advDigits(p.cedula); if (ca.length >= 5 && cp.length >= 5) return ca === cp; return sameAdvisor({ nombre: n }, { nombre: p.nombre }) || nameSubset(n, p.nombre); });
+const advLike = (a, p) => a.alias.some(n => { const ca = advDigits(a.cedula), cp = advDigits(p.cedula); if (ca.length >= 5 && cp.length >= 5) return ca === cp || sameAdvisor({ nombre: n, cedula: ca }, p); return sameAdvisor({ nombre: n }, { nombre: p.nombre }) || nameSubset(n, p.nombre); });
 const advBase = st => (st.asesores && st.asesores.length) ? st.asesores.slice() : (st.asesoresSeed || []).slice();
 function advSyncOps(items, opts = {}) {
     // items: [{ st, nombre, cedula, src: 'malla'|'dcr' }]; opts.mallaCover: Map storeId -> [nombres en la malla de esa tienda]

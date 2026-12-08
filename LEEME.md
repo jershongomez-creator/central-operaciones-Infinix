@@ -331,6 +331,7 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - El reporte de WOM **Reporte_Equipos_PRE_CIERRE.xlsm** se carga tal cual en Cargar datos › Data real › WOM › **📂 Archivo con varias semanas**. Sus hojas solo traen tablas dinámicas; la app lee la venta fila por fila del **modelo de datos** del libro (tabla DEVICES), en el teléfono, sin abrir Excel (`opscore-xldm.js`).
 - Columnas: tienda = `CONSULTOR_ALMACEN_NOMBRE`, marca = `MODELO_MARCA`, referencia = `PRODUCTO`, día = `FECHA_FACTURA`. Cuentan como equipo **SMARTPHONE y BUNDLE** (celular con obsequio); quedan fuera accesorios (Movisun, 1 Hora), ventas no exitosas (nota crédito) y canceladas.
 - Cada venta cae en su semana por la fecha de factura (la semana es del mes de su jueves: el 1 de noviembre cuenta en W44 de octubre y el 30 en W49 de diciembre). Solo se guardan las tiendas WOM que están en la app.
+- **v1.25.1 · asesor duplicado**: si la malla o el directorio guardaron otra cédula (o el código DCR, ej. `CO2026446`) y la data trae la cédula real, el asesor salía dos veces (uno asignado con venta 0 y otro "No asignado" con la venta). Ahora un código con letras no cuenta como cédula, y con cédulas distintas pero el mismo nombre completo (3 palabras o más) es la misma persona. "Asignar" sobre el duplicado deja la cédula de la data.
 
 ## 6. Calculadora (tienda)
 
