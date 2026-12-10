@@ -76,7 +76,7 @@ registerModule('m1', (() => {
             <div class="m1-days" id="m1-days"></div>
             <div id="m1-wkwarn"></div>
             <label class="lbl">¿Quién reporta hoy?</label>
-            <div class="chips" id="m1-asesores">${(st.asesores || []).filter(a => !isBaja(st, a, (st.cedulas || {})[a])).map((a, i) => `<label class="chip"><input type="checkbox" value="${esc(a)}" ${i === 0 ? 'checked' : ''}><span>${esc(a)}</span></label>`).join('') || '<span class="mute">Configura los asesores en ⚙️ Ajustes de tienda.</span>'}</div>
+            <div class="chips" id="m1-asesores">${storeAdvNames(st).map((a, i) => `<label class="chip"><input type="checkbox" value="${esc(a)}" ${i === 0 ? 'checked' : ''}><span>${esc(a)}</span></label>`).join('') || '<span class="mute">Configura los asesores en ⚙️ Ajustes de tienda.</span>'}</div>
         </section>
 
         <section class="kpi-row" id="m1-kpis"></section>
@@ -308,7 +308,7 @@ registerModule('m1', (() => {
         }
         paintDays();
         if (!st.lastClosure || fecha >= st.lastClosure) {      // el inventario vigente es el del último cierre
-            const upd = { inventario: doc.inventario, invAcc: doc.invAcc, lastClosure: fecha };
+            const upd = { inventario: doc.inventario, invAcc: doc.invAcc, lastClosure: fecha }; { const rm = refsMesUpd(st, doc.inventario); if (rm) upd.refsMes = rm; }
             Object.assign(st, upd); saving.push(Data.set(COL.stores, st.id, upd, true));
         }
         const r = (await Promise.all(saving))[0];
@@ -337,7 +337,7 @@ registerModule('m1', (() => {
     const onData = part => {
         const box = $('#m1-asesores'), st = currentStore(); if (!part.stores || !box || !st) return;
         const on = new Set($$('input:checked', box).map(i => i.value));
-        box.innerHTML = (st.asesores || []).filter(a => !isBaja(st, a, (st.cedulas || {})[a])).map((a, i) => `<label class="chip"><input type="checkbox" value="${esc(a)}" ${on.size ? (on.has(a) ? 'checked' : '') : (i === 0 ? 'checked' : '')}><span>${esc(a)}</span></label>`).join('') || '<span class="mute">Configura los asesores en ⚙️ Ajustes de tienda.</span>';
+        box.innerHTML = storeAdvNames(st).map((a, i) => `<label class="chip"><input type="checkbox" value="${esc(a)}" ${on.size ? (on.has(a) ? 'checked' : '') : (i === 0 ? 'checked' : '')}><span>${esc(a)}</span></label>`).join('') || '<span class="mute">Configura los asesores en ⚙️ Ajustes de tienda.</span>';
     };
     return { render, onData };
 })());

@@ -68,7 +68,7 @@ const Advisor = (() => {
         const proy = Math.round(venta / day * dim), proyCumpl = meta > 0 ? proy / meta : null;
         const brechaUds = Math.max(0, meta - venta), brechaEsperada = Math.max(0, Math.round(meta * esperado) - venta);
         const ritmoReq = meta > 0 ? +(brechaUds / Math.max(1, left)).toFixed(1) : 0;
-        // Comisión (plan noviembre): ROI base abre incentivos; KPI $400.000 / $700.000 por unidades del asesor
+        // Comisión (plan del mes): ROI base abre incentivos; KPI $400.000 / $700.000 por unidades del asesor
         const KP = kpiPlan(st), vAdv = { ...(adv.ventas || {}), ...tramoUnits(adv.drr) }, fac = dim / day;
         const vProy = tramoProj(vAdv, Object.fromEntries(INFINIX_MODELS.map(m => [m.key, Math.round(int(vAdv[m.key]) * fac)])), corte);
         const vMeta = tramoProj(vAdv, Object.fromEntries(INFINIX_MODELS.map(m => [m.key, Math.max(int(vAdv[m.key]), int(T.porRef[m.key]))])), corte);
@@ -220,7 +220,7 @@ registerModule('calc', (() => {
         return out;
     }
     // Liquidación: abre con la apertura; cada unidad paga el valor de su referencia; bonos por KPI de unidades
-    // Plan noviembre: el ROI base abre incentivos; KPI $400.000 y KPI $700.000 por unidades del mes (no acumulables)
+    // Plan del mes: el ROI base abre incentivos; KPI $400.000 y KPI $700.000 por unidades del mes (no acumulables)
     function calc(total) {
         const P = kpiPlan(currentStore()), I = incentivo(units, P, accU), V = planValores();
         const porRef = INFINIX_MODELS.map(m => ({ ...m, u: int(units[m.key]), v: V[m.key] || 0, sub: speedRef(m.key, units, P.chain) }));
@@ -326,7 +326,7 @@ registerModule('calc', (() => {
         }
         if (!src) {
             const c = computeStore(st, closures, todayStr());
-            if ((st.asesores || []).length === 1 && c.infMes > 0) { c.models.forEach(m => { units[m.key] = m.mes; }); src = `cierres diarios de la tienda (${c.cierresMes} cierres del mes)`; }
+            if (storeAdvNames(st).length === 1 && c.infMes > 0) { c.models.forEach(m => { units[m.key] = m.mes; }); src = `cierres diarios de la tienda (${c.cierresMes} cierres del mes)`; }
         }
         $$('#view tr[data-ref]').forEach(tr => { if (int(units[tr.dataset.ref]) > 0) tr.hidden = false; });      // vendió una referencia que no está en la lista: se muestra
         INFINIX_MODELS.forEach(m => { const i = $('#cc-u-' + m.key); if (i) i.value = int(units[m.key]); const t = $('#cc-t-' + m.key); if (t) t.value = int(targets[m.key]); });
@@ -361,7 +361,7 @@ registerModule('calc', (() => {
                 <div class="mm-r tot"><span>Si sigues a este ritmo</span><b>${money(KP.total)}</b><small>proyección ${tP} uds al cierre del mes${KP.abierto ? '' : ' · aún sin abrir la llave'}</small></div>
             </div>`;
         $('#cc-scheme').innerHTML = `
-            <h3 class="h3">Plan de incentivos · noviembre 2026</h3>
+            <h3 class="h3">Plan de incentivos · ${esc(planMesLabel())}</h3>
             <div class="ac-steps">${step('ROI 1 · Llave de speeds', P2.base, 0, K.nivel >= 1)}${step('ROI 2', P2.k400, P2.pay400, K.nivel >= 2)}${step('ROI 3', P2.k700, P2.pay700, K.nivel >= 3)}${tt > 0 ? step('100% de mi target', tt, 0, t >= tt) : ''}</div>
             ${planTerminosHTML()}`;
     }
@@ -424,7 +424,7 @@ function buildCalcCanvas(stage, st, asesor, units, targets, r, src) {
             <p class="vtxt small">${src && src !== 'manual' ? `Unidades tomadas de ${src}.` : 'Unidades ajustadas a mano por el asesor.'}</p>
         </div>
     </div>
-    <footer class="rp-foot"><span>Plan de incentivos noviembre 2026: ROI 1 abre la llave de speeds; ROI 2 $400.000 o ROI 3 $700.000 (no acumulables). Solo unidades cargadas en DCR. Simulación informativa.</span><b>Infinix · Central de Operaciones</b></footer>
+    <footer class="rp-foot"><span>Plan de incentivos ${esc(planMesLabel())}: ROI 1 abre la llave de speeds; ROI 2 $400.000 o ROI 3 $700.000 (no acumulables). Solo unidades cargadas en DCR. Simulación informativa.</span><b>Infinix · Central de Operaciones</b></footer>
     <div class="rp-bar"></div>`;
     stage.appendChild(el);
     Charts.ring($('#rc-u', el), [prog, 1 - prog], [r.abierto ? THEME.green : THEME.amber, THEME.line], { cutout: '76%' });
@@ -499,7 +499,7 @@ function planTerminosHTML(open, st) {
     const solo = t => !s && t.chains ? ` · solo ${t.chains.map(c => CHAINS[c] ? CHAINS[c].name : c).join(', ')}` : '';
     return `<details class="acc plan-tc" ${open ? 'open' : ''}><summary><span>📜 Incentivos por modelo y términos del plan</span></summary>
         <div class="plan-speeds">${INFINIX_MODELS.filter(m => V[m.key]).map(m => T(m.key).length ? `<div><span>${esc(m.name)} <small>del 1 al 22 nov.${s ? '' : ' (otras cadenas: todo el mes)'}</small></span><b>${money(V[m.key])}</b></div>${T(m.key).map(t => `<div class="sp-tramo"><span>${esc(m.name)} <small>${esc(t.label)}${solo(t)}</small></span><b>${money(t.valor)}</b></div>`).join('')}` : `<div><span>${esc(m.name)}</span><b>${money(V[m.key])}</b></div>`).join('')}${INFINIX_ACCESSORIES.map(a => `<div class="acc-i"><span>${esc(a.name)}</span><b>${money(A[a.key])}</b></div>`).join('')}</div>
-        <ul class="plan-terms">${PLAN_TERMINOS.filter(x => !x[2] || !s || x[2].includes(ch)).map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join('')}</ul></details>`;
+        <ul class="plan-terms">${planTerminos().filter(x => !x[2] || !s || x[2].includes(ch)).map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join('')}</ul></details>`;
 }
 
 // ============================================================================

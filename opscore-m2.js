@@ -338,7 +338,7 @@ registerModule('m2', (() => {
         rows.forEach(r => {
             const st = storeById(r.storeId); if (!st) return;
             const upd = {};
-            if (int(r.metaMes) !== storeMetaMes(st)) upd.metaMes = int(r.metaMes);
+            if (int(r.metaMes) !== storeMetaMes(st)) upd.metaMes = Math.max(0, int(r.metaMes) - metaRetenida(st));
             if (int(r.focoMeta) !== int(st.metas && st.metas[r.focoRef])) upd.metas = { ...(st.metas || {}), [r.focoRef]: int(r.focoMeta) };
             if (!r.auto) {
                 const prev = st.manual && st.manual.month === ym() ? st.manual.foco || {} : {};

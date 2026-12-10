@@ -86,7 +86,7 @@ registerModule('admin', (() => {
             const L = storeAdvisors(st).filter(a => !q || slug(st.tienda + ' ' + a.alias.join(' ')).includes(q)).sort((x, y) => (y.asignado ? 1 : 0) - (x.asignado ? 1 : 0) || (y.activo ? 1 : 0) - (x.activo ? 1 : 0));
             if (q && !L.length) return '';
             n += L.length;
-            return `<tr class="grp"><td colspan="5" class="l">${storeLogo(st, 'xs')} <b>${esc(st.tienda)}</b> <small class="mute">· ${esc(st.ciudad || '')} · target ${storeMetaMes(st) || '—'} · HC ${int(st.hc && st.hc.INFINIX) || '—'}</small>${isManual(st, 'metasAsesor') || isManual(st, 'asesores') ? ' <i class="pill man">✋ manual</i>' : ''}</td></tr>`
+            return `<tr class="grp"><td colspan="5" class="l">${storeLogo(st, 'xs')} <b>${esc(st.tienda)}</b> <small class="mute">· ${esc(st.ciudad || '')} · target ${storeMetaMes(st) || '—'}${metaRetenida(st) ? ` (incluye ${metaRetenida(st)} uds de ${metaRetenidaList(st).map(r => esc(r.nombre.split(' ')[0])).join(', ')}, que salió)` : ''} · HC ${int(st.hc && st.hc.INFINIX) || '—'}</small>${State.session.type === 'staff' && metaRetenida(st) ? ` <button class="btn btn-ghost sm" data-a="ret-edit" data-sid="${esc(st.id)}" title="Unidades de target que se mantienen de los asesores que salieron">✏️ uds retenidas</button>` : ''}${isManual(st, 'metasAsesor') || isManual(st, 'asesores') ? ' <i class="pill man">✋ manual</i>' : ''}</td></tr>`
                 + (L.map(a => { const k = metaKey(st, a); return `<tr class="${a.activo ? '' : 'off'}" data-sid="${esc(st.id)}">
                     <td class="l"><b>${esc(a.nombre)}</b> ${typeof DayStatus !== 'undefined' ? DayStatus.chip(DayStatus.ofAdvisor(st, a.nombre)) + `<button class="nv-dot" title="Registrar novedad" data-nvd="${esc(st.id)}|${esc(a.nombre)}">⚑</button>` : ''}${a.home ? `<br><small class="mute">apoyo · su meta está en ${esc(a.homeTienda)}</small>` : ''}</td>
                     <td>${a.total || 0}</td>
@@ -107,18 +107,25 @@ registerModule('admin', (() => {
     }
     const saveStore = async (st, upd, fields) => {
         if (!canWrite()) return false;
-        upd.updatedAt = Date.now(); if (fields && fields.length) Object.assign(upd, markManual(st, fields));
+        upd.updatedAt = Date.now(); if (Array.isArray(upd.asesores)) upd.asesoresVacio = !upd.asesores.length; if (fields && fields.length) Object.assign(upd, markManual(st, fields));
         Object.assign(st, upd); await Data.set(COL.stores, st.id, upd, true); return true;
     };
     const advByName = (st, n, sinAsignar) => { const L = storeAdvisors(st).filter(a => a.nombre === n); return (sinAsignar && L.find(a => !a.asignado)) || L[0]; };
     // Retiro del asesor: motivo, novedad en la zona y baja en TODAS las tiendas donde aparezca (asignado o en la data).
     // Sus unidades siguen sumando a la tienda, la zona y los reportes; su nombre deja de salir en listas, rankings y tiendas.
     const RETIRO_MOTIVOS = ['Renuncia voluntaria', 'Finalización de contrato', 'Terminación de contrato por la empresa', 'Traslado / cambio de marca', 'Otro'];
+    // ¿Se mantienen 60 uds del asesor que sale en el target de la tienda este mes? (lo decide el líder; se puede cambiar después)
+    const retHTML = (st, adv) => (State.session && State.session.type === 'staff') ? `<div class="ret-box"><label class="chip"><input type="checkbox" id="rt-keep" checked><span>¿Desea continuar con las unidades de target de este asesor en ${esc(st.tienda)} este mes?</span></label>
+            <label class="numcell"><span>Uds que se mantienen</span><input class="input num" type="number" min="0" id="rt-uds" value="60"></label>
+            <p class="hint">Sí = el target de la tienda queda con esas unidades de más (ej. zona en 1.700 → 1.760 cuando entra el reemplazo con su propia meta). No = se quitan.</p></div>` : '';
+    const retVal = m => { const k = $('#rt-keep', m); if (!k) return null; return k.checked ? Math.max(0, int($('#rt-uds', m).value)) : 0; };
+    const retDoc = (S, adv, uds) => { const L = metaRetenidaList(S).filter(r => !adv.alias.some(x => sameAdvisor({ nombre: x }, r))); if (uds > 0) L.push({ nombre: adv.nombre, uds, at: Date.now(), by: me().nombre }); return metaRetenidaDoc(L); };
     function retireForm(st, adv) {
         const m = openModal(`<h3 class="modal-title">Retirar a ${esc(adv.nombre)}</h3>
             <p class="mute">${esc(st.tienda)}. Deja de aparecer en todas las tiendas, listas y rankings; sus unidades vendidas siguen sumando a la tienda y a la zona.</p>
             <label class="lbl">¿A qué se debe el retiro?</label><select class="input" id="rt-mot">${RETIRO_MOTIVOS.map(x => `<option>${esc(x)}</option>`).join('')}</select>
             <div class="grid2" style="margin-top:8px"><label><span class="lbl">Fecha del retiro</span><input type="date" class="input" id="rt-f" value="${todayStr()}"></label><label><span class="lbl">Detalle (opcional)</span><input class="input" id="rt-n" placeholder="Ej.: último día laborado"></label></div>
+            ${retHTML(st, adv)}
             <div class="row end wrap" style="margin-top:14px;gap:8px"><button class="btn btn-ghost" data-x>Cancelar</button><button class="btn btn-danger" data-ok>Guardar y retirar</button></div>`);
         $('[data-x]', m).onclick = () => closeModal(m);
         $('[data-ok]', m).onclick = async e => {
@@ -127,8 +134,9 @@ registerModule('admin', (() => {
             const same = n => adv.alias.some(x => sameAdvisor({ nombre: x, cedula: adv.cedula }, { nombre: n.nombre || n, cedula: n.cedula }));
             const ops = [];
             State.stores.filter(S => S.id === st.id || (S.asesores || []).some(n => same({ nombre: n })) || storeAdvisors(S).some(a => a.activo && same(a))).forEach(S => {
-                const upd = { updatedAt: at, asesores: assigned(S).filter(n => !same({ nombre: n })) };
+                const upd = { updatedAt: at, asesores: assigned(S).filter(n => !same({ nombre: n })) }; upd.asesoresVacio = !upd.asesores.length;
                 if (!(S.bajas || []).some(b => same(b))) upd.bajas = (S.bajas || []).concat({ nombre: adv.nombre, cedula: adv.cedula || '', nombres: adv.alias, at, by, motivo, fecha });
+                if (S.id === st.id) { const rt = retVal(m); if (rt != null) upd.metaRetenida = retDoc(S, adv, rt); }
                 if (S.id === st.id) upd.novedades = (S.novedades || []).concat({ id: 'nv' + at, nombre: adv.nombre, tipo: 'retiro', desde: fecha, hasta: addDays(fecha, 6), nota: `${motivo}${nota ? ': ' + nota : ''}`, by, rol: me().rol, at });
                 Object.assign(upd, markManual(S, ['asesores'])); Object.assign(S, upd);
                 ops.push({ op: 'set', col: COL.stores, id: S.id, data: upd, merge: true });
@@ -137,7 +145,7 @@ registerModule('admin', (() => {
             toast(`${adv.nombre} retirado (${motivo}) en ${ops.length} tienda(s): sus unidades siguen sumando`, 'ok', 5000); paint();
         };
     }
-    const assigned = st => (st.asesores && st.asesores.length) ? st.asesores : (st.asesoresSeed || []);   // lista vigente del PDV
+    const assigned = st => advCfg(st);   // lista vigente del PDV
     async function advMeta(inp) {
         const st = storeById(inp.dataset.sid), a = st && advByName(st, inp.dataset.am); if (!a) return;
         const next = { ...(st.metasAsesor || {}) }, k = metaKey(st, a);
@@ -251,7 +259,7 @@ registerModule('admin', (() => {
                 const add = (o, x) => { const r = { ...(o || {}) }; Object.entries(x || {}).forEach(([k, v]) => { r[k] = int(r[k]) + int(v); }); return r; };
                 const dm = { ...(dest.metasAsesor || {}) }; Object.entries(M.metasAsesor).forEach(([n, v]) => { const k = Object.keys(dm).find(x => sameAdvisor({ nombre: x }, { nombre: n }) || nameSubset(x, n)); dm[k || n] = int(dm[k || n]) + int(v); });
                 const upd = {
-                    metas: add(dest.metas, M.metas), metaMes: storeMetaMes(dest) + meta, hc: { ...(dest.hc || {}), INFINIX: Math.round(((+(dest.hc || {}).INFINIX || 0) + hc) * 10) / 10 },
+                    metas: add(dest.metas, M.metas), metaMes: storeMetaBase(dest) + meta, hc: { ...(dest.hc || {}), INFINIX: Math.round(((+(dest.hc || {}).INFINIX || 0) + hc) * 10) / 10 },
                     metasAsesor: Object.keys(dm).length ? dm : null, asesores: [...new Set([...assigned(dest), ...added])],
                     absorbed: (dest.absorbed || []).filter(x => x.id !== st.id).concat({ id: st.id, tienda: st.tienda, metaMes: meta, hc, at: Date.now(), by: me().nombre })
                 };
@@ -359,7 +367,7 @@ registerModule('admin', (() => {
             <div class="row end" style="margin-top:12px"><button class="btn btn-primary" data-a="cfg-rates">Guardar tasas</button></div>
         </section>
         <section class="card">
-            <h3 class="h3">Plan comisional de asesores · noviembre 2026</h3>
+            <h3 class="h3">Plan comisional de asesores · ${esc(planMesLabel())}</h3>
             <p class="mute">ROI 1 (ROI base de la tienda) abre la llave de los speeds: desde ahí se paga el incentivo de cada modelo vendido. ROI 2 y ROI 3 dan $400.000 o $700.000 (no acumulables). Los accesorios pagan desde la primera unidad. Los umbrales de cada tienda vienen del target (Alkosto/Éxito 100 y 140; Ktronix, Falabella, Cencosud y WOM 90 y 120) y se ven en la tarjeta del asesor y en la calculadora.</p>
             <div class="row wrap" style="gap:10px;align-items:flex-end">
                 <label class="numcell"><span>Premio ROI 2 ($)</span><input class="input num" type="number" step="50000" min="0" id="cm-p400" value="${int((State.comisiones.kpiPay || KPI_PAY).k400)}"></label>
@@ -407,21 +415,43 @@ registerModule('admin', (() => {
         if (a === 'adv-add') return advAddForm();
         if (a === 'adv-assign') {
             const st = storeById(b.dataset.sid), adv = st && advByName(st, b.dataset.n, true); if (!adv) return;
-            const base = (st.asesores && st.asesores.length) ? st.asesores : (st.asesoresSeed || []);
+            const base = advCfg(st);
             // Si ya está en la lista con otra cédula, se deja la de la data para que los dos registros queden como uno solo
             const upd = { asesores: [...new Set([...base, adv.nombre])] }; if (adv.cedula) upd.cedulas = { ...(st.cedulas || {}), [adv.nombre]: adv.cedula };
             if (!await saveStore(st, upd, ['asesores'])) return;
             toast(`${adv.nombre} asignado a ${st.tienda}`, 'ok'); return paint();
         }
+        if (a === 'ret-edit') {
+            const st = storeById(b.dataset.sid); if (!st) return; const L = metaRetenidaList(st);
+            const m = openModal(`<h3 class="modal-title">Unidades retenidas · ${esc(st.tienda)}</h3>
+                <p class="mute">Target de la tienda este mes: ${storeMetaBase(st)} + lo retenido de quienes salieron. Pon 0 para quitar.</p>
+                ${L.map((r, i) => `<label class="numcell wide"><span>${esc(r.nombre)}${r.por === 'malla' ? ' <small class="mute">(malla)</small>' : ''}</span><input class="input num" type="number" min="0" data-ri="${i}" value="${int(r.uds)}"></label>`).join('')}
+                <div class="row end wrap" style="margin-top:14px;gap:8px"><button class="btn btn-ghost" data-x>Cancelar</button><button class="btn btn-primary" data-ok>Guardar</button></div>`);
+            $('[data-x]', m).onclick = () => closeModal(m);
+            $('[data-ok]', m).onclick = async () => {
+                const N = L.map((r, i) => ({ ...r, uds: Math.max(0, int($(`[data-ri="${i}"]`, m).value)) })).filter(r => r.uds > 0);
+                closeModal(m); if (await saveStore(st, { metaRetenida: metaRetenidaDoc(N) })) { toast(`Target de ${st.tienda}: ${storeMetaMes(st)} uds`, 'ok'); paint(); }
+            };
+            return;
+        }
         if (a === 'adv-del') {
             const st = storeById(b.dataset.sid), adv = st && advByName(st, b.dataset.n); if (!adv) return;
-            if (!await confirmBox(`¿Eliminar a ${adv.nombre}? Su nombre deja de aparecer en toda la app (listas, rankings, calculadora, evaluaciones y gestión). Lo que vendió (${adv.total || 0} uds este mes) sigue sumando a ${st.tienda}, a la zona y al cierre del mes.`, 'Eliminar')) return;
+            const rt = await new Promise(res => {
+                const m = openModal(`<h3 class="modal-title">¿Eliminar a ${esc(adv.nombre)}?</h3>
+                    <p class="mute">Su nombre deja de aparecer en toda la app (listas, rankings, calculadora, evaluaciones y gestión). Lo que vendió (${adv.total || 0} uds este mes) sigue sumando a ${esc(st.tienda)}, a la zona y al cierre del mes.</p>
+                    ${retHTML(st, adv)}
+                    <div class="row end wrap" style="margin-top:14px;gap:8px"><button class="btn btn-ghost" data-x>Cancelar</button><button class="btn btn-danger" data-ok>Eliminar</button></div>`);
+                $('[data-x]', m).onclick = () => { closeModal(m); res(false); };
+                $('[data-ok]', m).onclick = () => { const v = retVal(m); closeModal(m); res({ v }); };
+            });
+            if (!rt) return;
             const same = n => adv.alias.some(x => sameAdvisor({ nombre: x, cedula: adv.cedula }, { nombre: n.nombre || n, cedula: n.cedula }));
             const at = Date.now(), ops = [];
             State.stores.filter(S => S.id === st.id || assigned(S).some(n => same({ nombre: n })) || (S.bajas || []).some(x => same(x))).forEach(S => {
                 const fm = { ...(S.metasAsesor || {}) }; Object.keys(fm).forEach(k => { if (same({ nombre: k })) delete fm[k]; });
-                const upd = { updatedAt: at, asesores: assigned(S).filter(n => !same({ nombre: n })), bajas: (S.bajas || []).filter(x => !same(x)), metasAsesor: Object.keys(fm).length ? fm : null };
+                const upd = { updatedAt: at, asesores: assigned(S).filter(n => !same({ nombre: n })), bajas: (S.bajas || []).filter(x => !same(x)), metasAsesor: Object.keys(fm).length ? fm : null }; upd.asesoresVacio = !upd.asesores.length;
                 if (S.id === st.id) upd.eliminados = (S.eliminados || []).filter(x => !same(x)).concat({ nombre: adv.nombre, cedula: adv.cedula || '', nombres: adv.alias, at, by: me().nombre });
+                if (S.id === st.id && rt.v != null) upd.metaRetenida = retDoc(S, adv, rt.v);
                 Object.assign(upd, markManual(S, ['asesores'])); Object.assign(S, upd); ops.push({ op: 'set', col: COL.stores, id: S.id, data: upd, merge: true });
             });
             await Data.batch(ops); resetAdvCache();
@@ -450,7 +480,7 @@ registerModule('admin', (() => {
                 const sub = (o, m) => { const r = { ...(o || {}) }; Object.entries(m || {}).forEach(([k, v]) => { r[k] = Math.max(0, int(r[k]) - int(v)); }); return r; };
                 const dm = { ...(dest.metasAsesor || {}) }; Object.entries(M.metasAsesor || {}).forEach(([n, v]) => { const k = Object.keys(dm).find(x => sameAdvisor({ nombre: x }, { nombre: n }) || nameSubset(x, n)); if (k) { dm[k] = int(dm[k]) - int(v); if (dm[k] <= 0 && (M.addedAsesores || []).some(a => sameAdvisor({ nombre: a }, { nombre: k }))) delete dm[k]; } });
                 const upd = {
-                    metas: sub(dest.metas, M.metas), metaMes: Math.max(0, storeMetaMes(dest) - int(M.metaMes)), hc: { ...(dest.hc || {}), INFINIX: Math.max(0, Math.round(((+(dest.hc || {}).INFINIX || 0) - (+M.hc || 0)) * 10) / 10) },
+                    metas: sub(dest.metas, M.metas), metaMes: Math.max(0, storeMetaBase(dest) - int(M.metaMes)), hc: { ...(dest.hc || {}), INFINIX: Math.max(0, Math.round(((+(dest.hc || {}).INFINIX || 0) - (+M.hc || 0)) * 10) / 10) },
                     metasAsesor: Object.keys(dm).length ? dm : null, asesores: assigned(dest).filter(n => !(M.addedAsesores || []).some(a => sameAdvisor({ nombre: a }, { nombre: n }))),
                     absorbed: (dest.absorbed || []).filter(x => x.id !== st.id)
                 };

@@ -541,6 +541,9 @@ function openChainPicker(opts = {}) {
     };
 }
 
+// Lista de asesores asignados al PDV: la configurada; si nunca se configuró, la que trae la data base.
+// asesoresVacio = la lista quedó vacía a propósito (todos salieron): no se vuelve a la data base.
+const advCfg = st => (st && Array.isArray(st.asesores) && (st.asesores.length || st.asesoresVacio)) ? st.asesores : ((st && st.asesoresSeed) || []);
 // ---------- Asesores activos y retirados ---------------------------------------------
 // Un asesor que renuncia puede seguir apareciendo en la data. Se marca como retirado en la tienda: sale de
 // rankings, HC, calculadora y evaluaciones, pero sus unidades siguen sumando a la venta de la tienda y la zona.
@@ -557,6 +560,10 @@ const sameAdvisor = (a, b) => {
 };
 // "Mariana Hoyos" y "Mariana Hoyos Sepulveda" (data) son la misma persona al unir la lista de la tienda con la data
 const nameSubset = (a, b) => { const A = advNameKey(a).split('_').filter(Boolean), B = advNameKey(b).split('_').filter(Boolean), [s, l] = A.length <= B.length ? [A, B] : [B, A]; return s.length >= 2 && s.every(x => l.includes(x)); };
+// Mismo nombre con una letra de más o de menos ("Girarldo"/"Giraldo", "Patermina"/"Paternina"): todas las palabras del nombre
+// más corto (mínimo 3) están en el otro, iguales o con 1 letra de diferencia (2 en palabras largas)
+const _lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, k) => k); for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let k = 1; k <= b.length; k++) { const t = d[k]; d[k] = Math.min(d[k] + 1, d[k - 1] + 1, prev + (a[i - 1] === b[k - 1] ? 0 : 1)); prev = t; } } return d[b.length]; };
+const nameClose = (a, b) => { const A = advNameKey(a).split('_').filter(Boolean), B = advNameKey(b).split('_').filter(Boolean), [S, L] = A.length <= B.length ? [A, B] : [B, A]; if (S.length < 3) return false; const used = new Set(); return S.every(t => { const k = L.findIndex((x, i) => !used.has(i) && (x === t || (Math.min(x.length, t.length) >= 4 && _lev(x, t) <= (Math.min(x.length, t.length) >= 7 ? 2 : 1)))); if (k < 0) return false; used.add(k); return true; }); };
 // Retirado: en la tienda o en CUALQUIER tienda (un retiro saca al asesor de todas, también los hechos antes de la v1.15).
 // Si luego se reactiva en una tienda, esa reactivación manda (asesoresReact).
 let _bajasRef = null, _bajasAll = [];
@@ -590,7 +597,7 @@ function storeAdvisors(st) {
     };
     // Asignados al PDV: los de la tienda (o, si nunca se configuró, los que trae la data base). Solo ellos cuentan como asesores
     // de la tienda; quien aparece en la data sin estar asignado vende para la tienda pero no entra a rankings ni comparativos.
-    const cfg = (st.asesores && st.asesores.length) ? st.asesores : (st.asesoresSeed || []);
+    const cfg = advCfg(st);
     cfg.forEach(n => { const a = push(n, (st.cedulas || {})[n]); if (a) a.asignado = true; });
     const Z = typeof ZoneData !== 'undefined' ? ZoneData.forStore(st.id) : null;
     const addV = (a, x) => { if (x.dr) { a.dr = { ...(a.dr || {}) }; Object.entries(x.dr).forEach(([k, v]) => { a.dr[k] = (a.dr[k] || 0) + v; }); } if (x.drr) { a.drr = JSON.parse(JSON.stringify(a.drr || {})); Object.entries(x.drr).forEach(([d, r]) => { const o = a.drr[d] = a.drr[d] || {}; Object.entries(r).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; }); }); } if (x.lastAt && (x.lastAt > (a.lastAt || ''))) a.lastAt = x.lastAt; a.total += x.total || 0; a.ventas = { ...(a.ventas || {}) }; Object.entries(x.ventas || {}).forEach(([k, v]) => { a.ventas[k] = (a.ventas[k] || 0) + (v || 0); }); a.sem = { ...(a.sem || {}) }; Object.entries(x.sem || {}).forEach(([k, v]) => { a.sem[k] = (a.sem[k] || 0) + (v || 0); }); a.semRef = JSON.parse(JSON.stringify(a.semRef || {})); Object.entries(x.semRef || {}).forEach(([w, r]) => { const o = a.semRef[w] = a.semRef[w] || {}; Object.entries(r).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; }); }); };
@@ -613,17 +620,20 @@ function storeAdvisors(st) {
     return out;
 }
 const activeAdvisors = st => storeAdvisors(st).filter(a => a.activo && !a.home && a.asignado);
+// Asesores que reportan en la tienda (cierre, parcial): los asignados y activos, también cuando la tienda nunca se configuró
+// y la lista viene de la data base (antes el cierre solo miraba la lista configurada y pedía "asignar un asesor").
+const storeAdvNames = st => st ? storeAdvisors(st).filter(a => a.activo && a.asignado).map(a => a.nombre) : [];
 // ---------- Altas automáticas de asesores -------------------------------------------------
 // 1) MALLA del mes: quien aparece con turnos en un PDV queda asignado ahí. Si estaba retirado o eliminado, se reactiva
 //    (reingreso). Si estaba asignado en otra tienda que también viene en la malla y allá ya no aparece, se mueve.
 // 2) DATA DCR del mes en curso: quien vende en un PDV (2 o más unidades) y no está asignado en ninguna tienda, se asigna
 //    a ese PDV. La data nunca reactiva a un retirado ni a un eliminado (eso lo hace la malla o un líder a mano).
-const advLike = (a, p) => a.alias.some(n => { const ca = advDigits(a.cedula), cp = advDigits(p.cedula); if (ca.length >= 5 && cp.length >= 5) return ca === cp || sameAdvisor({ nombre: n, cedula: ca }, p); return sameAdvisor({ nombre: n }, { nombre: p.nombre }) || nameSubset(n, p.nombre); });
-const advBase = st => (st.asesores && st.asesores.length) ? st.asesores.slice() : (st.asesoresSeed || []).slice();
+const advLike = (a, p) => a.alias.some(n => { const ca = advDigits(a.cedula), cp = advDigits(p.cedula); if (ca.length >= 5 && cp.length >= 5) return ca === cp || sameAdvisor({ nombre: n, cedula: ca }, p) || nameClose(n, p.nombre); return sameAdvisor({ nombre: n }, { nombre: p.nombre }) || nameSubset(n, p.nombre) || nameClose(n, p.nombre); });
+const advBase = st => advCfg(st).slice();
 function advSyncOps(items, opts = {}) {
     // items: [{ st, nombre, cedula, src: 'malla'|'dcr' }]; opts.mallaCover: Map storeId -> [nombres en la malla de esa tienda]
-    const by = (State.session && State.session.nombre) || '', at = Date.now(), upd = {}, log = { nuevos: [], reingresos: [], movidos: [] };
-    const U = st => (upd[st.id] = upd[st.id] || { st, asesores: advBase(st), cedulas: { ...(st.cedulas || {}) }, bajas: (st.bajas || []).slice(), reactivados: (st.reactivados || []).slice(), eliminados: (st.eliminados || []).slice(), ch: false });
+    const by = (State.session && State.session.nombre) || '', at = Date.now(), upd = {}, log = { nuevos: [], reingresos: [], movidos: [], salen: [], renombrados: [] };
+    const U = st => (upd[st.id] = upd[st.id] || { st, asesores: advBase(st), cedulas: { ...(st.cedulas || {}) }, bajas: (st.bajas || []).slice(), reactivados: (st.reactivados || []).slice(), eliminados: (st.eliminados || []).slice(), metasAsesor: { ...(st.metasAsesor || {}) }, retenida: metaRetenidaList(st).slice(), ch: false });
     const assignedIn = (st, p) => { const u = upd[st.id]; return (u ? u.asesores : advBase(st)).some(n => advLike({ alias: [n], cedula: (st.cedulas || {})[n] }, p)); };
     items.forEach(p => {
         const st = p.st; if (!st || isPseudoAdvisor(p.nombre)) return;
@@ -633,6 +643,8 @@ function advSyncOps(items, opts = {}) {
             if ((opts._asg = opts._asg || State.stores.flatMap(o => storeAdvisors(o).filter(a => a.asignado))).some(a => advLike(a, p))) return;
         }
         const u = U(st);
+        // Mismo asesor escrito distinto en la tienda (letra de más o de menos): queda el nombre de la malla, con su meta
+        if (p.src === 'malla') { const old = u.asesores.find(n => n !== p.nombre && !sameAdvisor({ nombre: n }, { nombre: p.nombre }) && advLike({ alias: [n], cedula: u.cedulas[n] }, p)); if (old && nameClose(old, p.nombre)) { u.asesores = u.asesores.map(n => n === old ? p.nombre : n); if (u.metasAsesor[old] != null) { u.metasAsesor[p.nombre] = u.metasAsesor[old]; delete u.metasAsesor[old]; } delete u.cedulas[old]; u.ch = true; log.renombrados.push(`${old} → ${p.nombre} (${st.tienda})`); } }
         if (!assignedIn(st, p)) { u.asesores.push(p.nombre); u.ch = true; (elim || baja ? log.reingresos : log.nuevos).push(`${p.nombre} (${st.tienda})`); if (opts._asg) opts._asg.push({ alias: [p.nombre], cedula: p.cedula, asignado: true }); }
         if (p.cedula && advDigits(p.cedula).length >= 5 && !u.cedulas[p.nombre]) { u.cedulas[p.nombre] = advDigits(p.cedula); u.ch = true; }
         if (p.src === 'malla' && (elim || baja)) {
@@ -647,11 +659,31 @@ function advSyncOps(items, opts = {}) {
             const w = U(o); w.asesores = w.asesores.filter(n => !advLike({ alias: [n], cedula: (o.cedulas || {})[n] }, p)); w.ch = true; log.movidos.push(`${p.nombre} (${o.tienda} → ${st.tienda})`);
         });
     });
+    // Malla = lista oficial de las zonas que trae el archivo: en sus tiendas solo quedan los promotores de la malla.
+    // Quien está asignado en una tienda de esas zonas y la malla lo pone en otra tienda, sale de esta (traslado).
+    // Quien no aparece en ninguna tienda de la malla ya no está en la compañía: se elimina (deja de verse en toda la app;
+    // lo que vendió sigue sumando). Si vendió este mes, se le guardan 60 uds en el target de la tienda (opts.retener).
+    if (opts.zonasMalla && opts.zonasMalla.size) {
+        const mal = items.filter(p => p.src === 'malla' && p.st);
+        State.stores.filter(o => opts.zonasMalla.has(o.zona) && !o.deleted && (typeof inScope !== 'function' || inScope(o.zona))).forEach(o => {
+            const base = upd[o.id] ? upd[o.id].asesores.slice() : advBase(o);
+            base.forEach(n => {
+                const ced = ((upd[o.id] || {}).cedulas || o.cedulas || {})[n], hits = mal.filter(p => advLike({ alias: [n], cedula: ced }, p));
+                if (hits.some(p => p.st.id === o.id)) return;
+                const w = U(o); w.asesores = w.asesores.filter(x => x !== n); if (w.metasAsesor[n] != null) delete w.metasAsesor[n]; w.ch = true;
+                if (hits.length) { log.movidos.push(`${n} (${o.tienda} → ${hits[0].st.tienda})`); return; }
+                if (!w.eliminados.some(e => sameAdvisor(e, { nombre: n, cedula: ced }))) w.eliminados.push({ nombre: n, cedula: advDigits(ced), nombres: [n], at, by, por: 'malla' });
+                const vend = opts.ventasMes ? int(opts.ventasMes(o, n, ced)) : 0, ret = opts.retener && vend > 0 ? (opts.retenerUds || 60) : 0;
+                if (ret && !w.retenida.some(r => sameAdvisor(r, { nombre: n }))) w.retenida.push({ nombre: n, uds: ret, at, by, por: 'malla' });
+                log.salen.push({ nombre: n, tienda: o.tienda, vend, ret });
+            });
+        });
+    }
     const ops = Object.values(upd).filter(u => u.ch).map(u => {
-        const data = { asesores: [...new Set(u.asesores)], cedulas: u.cedulas, bajas: u.bajas, reactivados: u.reactivados, eliminados: u.eliminados, isConfigured: true, updatedAt: at };
-        Object.assign(u.st, data); return { op: 'set', col: COL.stores, id: u.st.id, data, merge: true };
+        const data = { asesores: [...new Set(u.asesores)], asesoresVacio: !u.asesores.length, cedulas: u.cedulas, bajas: u.bajas, reactivados: u.reactivados, eliminados: u.eliminados, metasAsesor: Object.keys(u.metasAsesor).length ? u.metasAsesor : null, metaRetenida: metaRetenidaDoc(u.retenida), isConfigured: true, updatedAt: at };
+        if (!opts.dry) Object.assign(u.st, data); return { op: 'set', col: COL.stores, id: u.st.id, data, merge: true };
     });
-    if (ops.length) resetAdvCache();
+    if (ops.length && !opts.dry) resetAdvCache();
     return { ops, log };
 }
 // Altas desde la data DCR recién cargada (mes en curso, tiendas del alcance)
@@ -676,14 +708,31 @@ const scopedZones = () => (isAllZones() ? State.zones.map(z => z.nombre) : myZon
 // Meta del mes: el total fijado para la tienda o, si no hay, la suma de las metas por referencia.
 // Se escribe una sola vez y se mantiene hasta que alguien la cambie.
 // ---------- Referencias que maneja cada tienda (cierre, parcial, calculadora) -------------------------
-// Las que tienen target, más las que el líder habilite a mano (Gestión › Tiendas › 📦). Sin selección manual,
-// también las del portafolio vigente que aún tienen inventario. Las obsoletas (HOT 60 Pro+…) solo si tienen target.
+// Referencias activas de la tienda (lo que ven en el cierre, el parcial y la calculadora):
+// · Solo el supervisor, el formador o el coordinador las activan o desactivan (Gestión › Tiendas › 📦). Esa decisión vale
+//   todo el mes en que se tomó (refsEstado = { mes, on, off }).
+// · Sin decisión del líder, una referencia está activa si tiene target, si la tienda tiene inventario, si se vendió este mes
+//   o si tuvo inventario en algún momento del mes (refsMes): quedarse sin unidades NO la desactiva sola.
+// · Las obsoletas (HOT 60 Pro+…) solo si tienen target o el líder las activa.
 const OBSOLETE_KEYS = ['hot-60-pro'];
+const refsEstadoMes = st => { const e = st && st.refsEstado; return e && e.mes === todayStr().slice(0, 7) ? e : null; };
+function refAuto(st, key) {
+    if (!st) return false;
+    if (int(st.metas && st.metas[key]) > 0) return true;
+    if (OBSOLETE_KEYS.includes(key)) return false;
+    if (Array.isArray(st.refsSel) && st.refsSel.includes(key)) return true;               // habilitada a mano antes de la v1.26
+    if (int(st.inventario && st.inventario[key]) > 0) return true;
+    const rm = st.refsMes; if (rm && rm.mes === todayStr().slice(0, 7) && (rm.keys || []).includes(key)) return true;
+    const Z = typeof ZoneData !== 'undefined' ? ZoneData.forStore(st.id) : null;
+    return !!Z && (!Z.month || Z.month === todayStr().slice(0, 7)) && int(Z.ventas && Z.ventas[key]) > 0;
+}
 function storeRefs(st) {
-    const sel = st && Array.isArray(st.refsSel) ? new Set(st.refsSel) : null;
-    const L = INFINIX_MODELS.filter(m => int(st && st.metas && st.metas[m.key]) > 0 || (sel ? sel.has(m.key) : !OBSOLETE_KEYS.includes(m.key) && int(st && st.inventario && st.inventario[m.key]) > 0));
+    const e = refsEstadoMes(st);
+    const L = INFINIX_MODELS.filter(m => e && (e.on || []).includes(m.key) ? true : e && (e.off || []).includes(m.key) ? false : refAuto(st, m.key));
     return L.length ? L : INFINIX_MODELS.filter(m => !OBSOLETE_KEYS.includes(m.key));
 }
+// Referencias que tuvieron inventario este mes (se guarda al registrar inventario): siguen activas aunque se agoten
+const refsMesUpd = (st, inv) => { const mes = todayStr().slice(0, 7), prev = st && st.refsMes && st.refsMes.mes === mes ? st.refsMes.keys || [] : []; const keys = [...new Set([...prev, ...Object.entries(inv || {}).filter(([, v]) => int(v) > 0).map(([k]) => k)])]; return keys.length === prev.length ? null : { mes, keys }; };
 const storeAccs = st => INFINIX_ACCESSORIES.filter(a => int(st && st.metasAcc && st.metasAcc[a.key]) > 0 || (st && Array.isArray(st.accSel) && st.accSel.includes(a.key)));
 // Unidades de referencias obsoletas que la tienda aún tiene en bodega: [{ ref, uds }]
 const storeObsoletas = st => ((st && st.obsoletas) || []).filter(o => o && o.ref && int(o.uds) > 0);
@@ -692,9 +741,9 @@ function openStoreRefs(storeId) {
     const st = storeById(storeId); if (!st) return;
     const on = new Set(storeRefs(st).map(m => m.key)), acc = new Set(storeAccs(st).map(a => a.key));
     let obs = storeObsoletas(st).map(o => ({ ...o }));
-    const chip = (k, name, checked, tgt, extra) => `<label class="chip rf-chip ${tgt ? 'tg' : ''}"><input type="checkbox" value="${k}" ${checked ? 'checked' : ''} ${tgt ? 'disabled' : ''}><span><b>${esc(name)}</b><small>${tgt ? `target ${tgt}` : extra || 'sin target'}</small></span></label>`;
+    const chip = (k, name, checked, tgt, extra) => `<label class="chip rf-chip ${tgt ? 'tg' : ''}"><input type="checkbox" value="${k}" ${checked ? 'checked' : ''}><span><b>${esc(name)}</b><small>${tgt ? `target ${tgt}` : extra || 'sin target'}</small></span></label>`;
     const m = openModal(`<h3 class="modal-title">📦 Referencias de ${esc(st.tienda)}</h3>
-        <p class="mute">Marca lo que maneja la tienda: es lo que verán en el cierre, el parcial y la calculadora. Las que tienen target quedan siempre activas.</p>
+        <p class="mute">Activa o desactiva lo que maneja la tienda: es lo que verán en el cierre (inventario), el parcial y la calculadora. Solo tú (supervisor, formador o coordinador) lo cambias; la tienda no. Lo que decidas vale todo el mes: una referencia activa no se apaga sola aunque se agote.</p>
         <h4 class="sec">Celulares</h4><div class="chips" id="rf-m">${INFINIX_MODELS.map(x => chip(x.key, x.name, on.has(x.key), int(st.metas && st.metas[x.key]), OBSOLETE_KEYS.includes(x.key) ? 'obsoleta' : '')).join('')}</div>
         <h4 class="sec">Accesorios</h4><div class="chips" id="rf-a">${INFINIX_ACCESSORIES.map(x => chip(x.key, x.name, acc.has(x.key), int(st.metasAcc && st.metasAcc[x.key]))).join('')}</div>
         <h4 class="sec">Referencias obsoletas en bodega</h4><p class="hint">Equipos que ya no tienen target pero siguen en la tienda (SMART 10, NOTE 50 PRO, GT 30…). La tienda también los actualiza desde su cierre.</p>
@@ -708,13 +757,20 @@ function openStoreRefs(storeId) {
     $('#rf-oadd', m).onclick = () => { const r = ($('#rf-on', m).value || '').trim().toUpperCase().replace(/\s+/g, ' '), u = int($('#rf-ou', m).value); if (!r || !u) return toast('Escribe la referencia y las unidades.', 'warn'); const e = obs.find(o => o.ref === r); if (e) e.uds = u; else obs.push({ ref: r, uds: u }); $('#rf-on', m).value = ''; $('#rf-ou', m).value = ''; paintObs(); };
     $('#rf-save', m).onclick = async () => {
         if (!canWrite()) return;
-        const upd = { refsSel: $$('#rf-m input:checked', m).map(i => i.value), accSel: $$('#rf-a input:checked', m).map(i => i.value), obsoletas: obs.filter(o => int(o.uds) > 0), refsBy: State.session.nombre || '', updatedAt: Date.now() };
+        const onK = $$('#rf-m input:checked', m).map(i => i.value), offK = INFINIX_MODELS.map(x => x.key).filter(k => !onK.includes(k));
+        const upd = { refsEstado: { mes: todayStr().slice(0, 7), on: onK, off: offK, by: State.session.nombre || '', at: Date.now() }, refsSel: onK, accSel: $$('#rf-a input:checked', m).map(i => i.value), obsoletas: obs.filter(o => int(o.uds) > 0), refsBy: State.session.nombre || '', updatedAt: Date.now() };
         Object.assign(st, upd); const r = await Data.set(COL.stores, st.id, upd, true);
         closeModal(m); toast(r.synced ? 'Referencias de la tienda actualizadas ✔' : 'Guardado; se sincroniza al volver la señal', r.synced ? 'ok' : 'info');
         if (State.tab && Modules[State.tab] && Modules[State.tab].onData) Modules[State.tab].onData();
     };
 }
-const storeMetaMes = st => int(st && st.metaMes) || sum(INFINIX_MODELS.map(m => int(st && st.metas && st.metas[m.key])));
+// Meta retenida: cuando sale un asesor (retiro, eliminación o malla), sus 60 uds (por defecto) se quedan en el target de la
+// tienda ese mes; el que entra trae su propia meta. Ej.: zona en 1.700, sale uno y entra otro → 1.760. Se edita a mano en Gestión.
+const metaRetenidaList = st => { const r = st && st.metaRetenida; return r && r.mes === todayStr().slice(0, 7) ? (r.items || []) : []; };
+const metaRetenidaDoc = items => (items && items.length ? { mes: todayStr().slice(0, 7), items } : null);
+const metaRetenida = st => sum(metaRetenidaList(st).map(r => int(r.uds)));
+const storeMetaBase = st => int(st && st.metaMes) || sum(INFINIX_MODELS.map(m => int(st && st.metas && st.metas[m.key])));
+const storeMetaMes = st => storeMetaBase(st) + metaRetenida(st);
 // Inserta o reemplaza en el estado sin duplicar (el listener en tiempo real puede haber llegado antes)
 const upsertState = (key, doc) => { State[key] = State[key].filter(x => x.id !== doc.id).concat(doc); };
 const storeInvTotal = st => sum(INFINIX_MODELS.map(m => int(st && st.inventario && st.inventario[m.key])));
@@ -1457,7 +1513,7 @@ function navigate(tab) {
 function openStoreSettings(storeId, opts = {}) {
     const st = storeById(storeId); if (!st) return;
     // Asesores: los configurados o, la primera vez, los que trae la data DCR para ese PDV
-    const as = ((st.asesores && st.asesores.length) ? st.asesores : (st.asesoresSeed || [])).filter(n => !isBaja(st, n, (st.cedulas || {})[n])), hc = st.hc || {}, inv = st.inventario || {}, metas = st.metas || {};
+    const as = advCfg(st).filter(n => !isBaja(st, n, (st.cedulas || {})[n])), hc = st.hc || {}, inv = st.inventario || {}, metas = st.metas || {};
     const foco = st.foco || {};
     const metasComp = st.metasComp || {}, invAcc = st.invAcc || {}, metasAcc = st.metasAcc || {};
     const numIn = (id, v) => `<input class="input num" type="number" inputmode="numeric" min="0" id="${id}" value="${int(v)}">`;
@@ -1562,6 +1618,7 @@ function openStoreSettings(storeId, opts = {}) {
                 invAcc: Object.fromEntries(INFINIX_ACCESSORIES.map(x => [x.key, int($('#sc-iacc-' + x.key, m).value)])),
                 lunesEdit: todayStr(), lunesBy: 'tienda', invAt: todayStr()
             });
+            if (upd.inventario) { const rm = refsMesUpd(st, upd.inventario); if (rm) upd.refsMes = rm; }
             if (Object.keys(upd).length === 1) { closeModal(m); return; }
             await Data.set(COL.stores, st.id, upd, true); Object.assign(st, upd); closeModal(m);
             toast(mondayOpen ? 'HC, targets de la competencia e inventario actualizados.' : 'Contraseña actualizada', 'ok', 5000);
@@ -1576,7 +1633,7 @@ function openStoreSettings(storeId, opts = {}) {
         const chainName = $('#sc-chain-name', m).value.trim().toUpperCase();
         if (logoKey === 'otro' && !chainName) { err.textContent = 'Escribe el nombre de la cadena.'; err.hidden = false; return; }
         const upd = {
-            logoKey, asesores, isConfigured: true, updatedAt: Date.now(),
+            logoKey, asesores, asesoresVacio: !asesores.length, isConfigured: true, updatedAt: Date.now(),
             foco: { ref: $('#sc-foco-ref', m).value, nota: $('#sc-foco-nota', m).value.trim(), at: Date.now() },
             cedulas: Object.fromEntries(asesores.map(a => [a, (st.cedulas || {})[a] || ''])),
             hc: Object.fromEntries(BRANDS.map(b => [b, numf($('#sc-hc-' + b, m).value)])),
@@ -1589,6 +1646,7 @@ function openStoreSettings(storeId, opts = {}) {
         // Si cambia la cadena, el nombre comercial sigue al logo; si no, se conserva (p. ej. "ALKOSTO CENTRO")
         if (logoKey === 'otro') upd.cadena = chainName;
         else if (normLogoKey(st.logoKey) !== logoKey || !st.cadena) upd.cadena = CHAINS[logoKey].name.toUpperCase();
+        { const rm = refsMesUpd(st, upd.inventario); if (rm) upd.refsMes = rm; }
         upd.targetMes = todayStr().slice(0, 7);                  // target y HC confirmados para este mes (recordatorio del 1 al 5)
         const sumMetas = sum(Object.values(upd.metas));
         if (sumMetas > 0) upd.metaMes = sumMetas;               // las metas por referencia definen el total del mes

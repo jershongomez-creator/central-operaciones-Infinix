@@ -154,7 +154,7 @@ const Match = (() => {
     }
     function score(name, st) {
         const n = N(name), nt = toks(name); let best = 0;
-        [st.tienda, st.usuario].filter(Boolean).forEach(c => {
+        [st.tienda, st.usuario, ...((typeof STORE_ALIASES !== 'undefined' && STORE_ALIASES[st.id]) || []), ...(st.aliases || [])].filter(Boolean).forEach(c => {
             const cn = N(c), ct = toks(c);
             let sc = 0;
             if (cn === n) sc = 100;
@@ -186,8 +186,8 @@ const Match = (() => {
 })();
 
 // ---------- Estado del asesor en un día: novedad manual > malla ----------
-// Quién carga qué: target y data real = coordinador (gerente, admin); malla = supervisor, coordinador, gerente, admin
-const canMalla = () => !!(State.session && ['supervisor', 'coordinador', 'gerente', 'admin'].includes(State.session.rol));
+// Quién carga qué: target y data real = coordinador (gerente, admin); malla = supervisor, formador, coordinador, gerente, admin
+const canMalla = () => !!(State.session && ['supervisor', 'formador', 'coordinador', 'gerente', 'admin'].includes(State.session.rol));
 const DayStatus = (() => {
     const CODES = {
         comp: { label: 'Compensando', ico: '⛔', off: true }, desc: { label: 'Descanso', ico: '⛔', off: true },
@@ -367,7 +367,8 @@ const MallaFile = (() => {
         const lo = addDays(todayStr(), -35), hi = addDays(todayStr(), 45);
         const out = [], zonas = {};
         sheets.forEach(sh => {
-            const hiRow = sh.rows.findIndex(r => r.some(c => ['PROMOTOR', 'NOMBRE DCR', 'NOMBRE'].includes(Match.N(c))) && r.some(c => /^PUNTO DE VENTA|^TIENDA$|^PDV$/.test(Match.N(c))));
+            const isProm = h => h === 'PROMOTOR' || h === 'NOMBRE' || /^NOMBRE DCR/.test(h) || /^NOMBRE (DEL )?(PROMOTOR|ASESOR)/.test(h);   // "NOMBRE DCR CON CEDULA" (malla nacional)
+            const hiRow = sh.rows.findIndex(r => r.some(c => isProm(Match.N(c))) && r.some(c => /^PUNTO DE VENTA|^TIENDA$|^PDV$/.test(Match.N(c))));
             if (hiRow < 0) return;
             // Fechas: en la misma fila de encabezados o en la fila de arriba con más fechas
             let dRow = hiRow, best = (sh.rows[hiRow] || []).filter(c => XL.iso(c)).length;
@@ -376,7 +377,7 @@ const MallaFile = (() => {
             const dates = (sh.rows[dRow] || []).map(c => XL.iso(c));
             if (!dates.some(d => d && d >= lo && d <= hi)) return;                      // hoja de otro mes o año
             const H = sh.rows[hiRow].map(c => Match.N(c));
-            const cP = H.findIndex(h => h === 'PROMOTOR' || h === 'NOMBRE DCR' || h === 'NOMBRE'), cT = H.findIndex(h => /^PUNTO DE VENTA|^TIENDA$|^PDV$/.test(h));
+            const cP = H.findIndex(isProm), cT = H.findIndex(h => /^PUNTO DE VENTA|^TIENDA$|^PDV$/.test(h));
             const cC = H.indexOf('CADENA'), cZ = H.indexOf('ZONA'), cD = H.findIndex(h => /^CEDULA/.test(h));
             if (cP < 0 || cT < 0) return;
             for (let i = hiRow + 1; i < sh.rows.length; i++) {
@@ -401,9 +402,18 @@ const MallaFile = (() => {
         rows.forEach(r => { const st = Match.store(r.pdv, { cadena: r.cadena, zona: r.zona, stores: State.stores }); r.st = st && !st.deleted ? st : null; });
         return rows;
     }
-    async function apply(rows, fileName) {
-        const by = {}, me = State.session;
-        rows.filter(r => r.st && inScope(r.st.zona)).forEach(r => { const g = by[r.st.id] = by[r.st.id] || { st: r.st, data: {}, ced: {} }; g.data[r.promotor] = { ...(g.data[r.promotor] || {}), ...r.dias }; if (r.ced) g.ced[r.promotor] = r.ced; });
+    const groupRows = rows => { const by = {}; rows.filter(r => r.st && inScope(r.st.zona)).forEach(r => { const g = by[r.st.id] = by[r.st.id] || { st: r.st, data: {}, ced: {} }; g.data[r.promotor] = { ...(g.data[r.promotor] || {}), ...r.dias }; if (r.ced) g.ced[r.promotor] = r.ced; }); return by; };
+    // Venta del mes del asesor en la tienda (data DCR cargada): define si se le guardan las 60 uds al salir
+    const ventasMes = (o, n, ced) => { const Z = typeof ZoneData !== 'undefined' ? ZoneData.forStore(o.id) : null; if (!Z || (Z.month && Z.month !== todayStr().slice(0, 7))) return 0; return sum(Object.values((Z && Z.asesores) || {}).filter(x => sameAdvisor({ nombre: n, cedula: ced }, x) || nameSubset(n, x.nombre) || nameClose(n, x.nombre)).map(x => int(x.total))); };
+    // Altas, reingresos, traslados y salidas de asesores que deja la malla (dry = solo para mostrar antes de aplicar)
+    function syncAdv(by, { retener = true, dry = false } = {}) {
+        const mes = todayStr().slice(0, 7), cover = new Map(), items = [], zonasMalla = new Set();
+        Object.values(by).forEach(g => { const L = Object.entries(g.data).filter(([, d]) => Object.keys(d).some(f => f.slice(0, 7) === mes)).map(([n]) => n); if (!L.length) return; cover.set(g.st.id, L); zonasMalla.add(g.st.zona); L.forEach(n => items.push({ st: g.st, nombre: n, cedula: g.ced[n] || '', src: 'malla' })); });
+        return typeof advSyncOps === 'function' ? advSyncOps(items, { mallaCover: cover, zonasMalla, retener, ventasMes, dry }) : { ops: [], log: null };
+    }
+    const plan = (rows, retener) => syncAdv(groupRows(rows), { retener, dry: true }).log;
+    async function apply(rows, fileName, retener = true) {
+        const by = groupRows(rows), me = State.session;
         const ops = [], zonasCon = new Set(Object.values(by).map(g => g.st.zona));
         Object.values(by).forEach(g => {
             const ds = Object.values(g.data).flatMap(o => Object.keys(o)).sort();
@@ -412,17 +422,16 @@ const MallaFile = (() => {
         });
         // Tiendas de una zona que vino en el archivo pero que no aparecen en él: se les quita la malla vieja
         State.stores.filter(st => zonasCon.has(st.zona) && inScope(st.zona) && !by[st.id] && st.malla).forEach(st => { st.malla = null; ops.push({ op: 'set', col: COL.stores, id: st.id, data: { malla: null, updatedAt: Date.now() }, merge: true }); });
-        // Asesores de la malla del mes: los nuevos quedan asignados a su PDV, los que reingresan se reactivan y los que cambiaron de tienda se mueven
-        const mes = todayStr().slice(0, 7), cover = new Map(), items = [];
-        Object.values(by).forEach(g => { const L = Object.entries(g.data).filter(([, d]) => Object.keys(d).some(f => f.slice(0, 7) === mes)).map(([n]) => n); if (!L.length) return; cover.set(g.st.id, L); L.forEach(n => items.push({ st: g.st, nombre: n, cedula: g.ced[n] || '', src: 'malla' })); });
-        const sync = typeof advSyncOps === 'function' ? advSyncOps(items, { mallaCover: cover }) : { ops: [], log: null };
+        // Asesores de la malla del mes: los nuevos quedan asignados a su PDV, los que reingresan se reactivan, los que cambiaron
+        // de tienda se mueven y los que ya no están en la malla de su zona salen de la app (sus ventas siguen sumando)
+        const sync = syncAdv(by, { retener });
         // Las tiendas que se actualizan por la malla y por los asesores van en una sola escritura
         sync.ops.forEach(o => { const prev = ops.find(x => x.col === COL.stores && x.id === o.id); if (prev) Object.assign(prev.data, o.data); else ops.push(o); });
         ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { malla: { file: fileName, at: Date.now(), by: me.nombre, tiendas: Object.keys(by).length } }, merge: true });
         const r = await Data.batch(ops);
         return { tiendas: Object.keys(by).length, synced: r.synced, asesores: sync.log };
     }
-    return { parse, match, apply };
+    return { parse, match, apply, plan };
 })();
 
 // ---------- Módulo: Cargar datos ----------
@@ -511,11 +520,23 @@ registerModule('datos', (() => {
             ${Z.length ? `<p class="hint">Zonas en el archivo: ${Z.map(z => `${esc(z.zona)} (${z.conDatos}/${z.filas})`).join(' · ')}${sinInfo.length ? `<br><b class="warn-t">Sin información de malla:</b> ${sinInfo.map(z => esc(z.zona)).join(', ')}` : ''}</p>` : ''}
             ${off.length ? `<p><b>Hoy no están en el PDV:</b> ${off.map(r => `${esc(r.promotor)} <small class="mute">(${esc(r.st.tienda)} · ${esc(DayStatus.CODES[r.dias[hoy].split('|')[0]].label)})</small>`).join(' · ')}</p>` : '<p class="hint">Hoy todos los asesores de tu alcance tienen turno.</p>'}
             ${unm.length ? `<p class="hint">Sin cruzar (no se reconoce la tienda): ${unm.slice(0, 10).map(r => esc(r.pdv + ' · ' + r.promotor)).join(', ')}${unm.length > 10 ? '…' : ''}</p>` : ''}
+            <div id="up-mal-plan"></div>
+            <label class="chip"><input type="checkbox" id="up-mal-ret" checked><span>Guardar 60 uds en el target de la tienda por cada asesor que sale y vendió este mes</span></label>
             <div class="row end" style="margin-top:10px"><button class="btn btn-primary" id="up-mal-ok">✅ Aplicar malla</button></div>`;
+        const paintPlan = () => {
+            const box = $('#up-mal-plan'); if (!box) return; let L = null; try { L = MallaFile.plan(mal, $('#up-mal-ret').checked); } catch (e) { console.warn(e); }
+            if (!L) { box.innerHTML = ''; return; }
+            const li = (t, arr) => arr.length ? `<p><b>${t} (${arr.length}):</b> ${arr.map(x => esc(typeof x === 'string' ? x : `${x.nombre} (${x.tienda}${x.vend ? ` · ${x.vend} uds este mes` : ''}${x.ret ? ` · se guardan ${x.ret} uds de target` : ''})`)).join(' · ')}</p>` : '';
+            box.innerHTML = `<div class="mal-plan"><h4 class="sec">👥 Asesores que quedan con esta malla</h4>
+                ${li('🆕 Nuevos', L.nuevos)}${li('↩️ Reingresan', L.reingresos)}${li('🔀 Cambian de tienda', L.movidos)}${li('✏️ Nombre corregido', L.renombrados)}
+                ${L.salen.length ? li('🚪 Salen (no están en la malla de su zona)', L.salen) + '<p class="hint">Dejan de verse en toda la app; lo que vendieron sigue sumando a la tienda y la zona. Si alguno sí sigue, después de aplicar lo restauras en Gestión › Asesores › Eliminados.</p>' : ''}
+                ${!L.nuevos.length && !L.reingresos.length && !L.movidos.length && !L.salen.length && !L.renombrados.length ? '<p class="hint">Las tiendas ya tienen los mismos asesores de la malla.</p>' : ''}</div>`;
+        };
+        paintPlan(); $('#up-mal-ret').onchange = paintPlan;
         $('#up-mal-ok').onclick = async e => {
             if (!canWrite()) return;
             busy(e.currentTarget, true);
-            try { const r = await MallaFile.apply(mal, malFile); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } const L = r.asesores, an = L ? [L.nuevos.length ? `${L.nuevos.length} asesor(es) nuevo(s)` : '', L.reingresos.length ? `${L.reingresos.length} reingreso(s)` : '', L.movidos.length ? `${L.movidos.length} cambio(s) de tienda` : ''].filter(Boolean).join(', ') : ''; toast(`Malla aplicada en ${r.tiendas} PDV${an ? ' · ' + an : ''}${dn}`, 'ok', 8000); if (L && (L.nuevos.length || L.reingresos.length || L.movidos.length)) console.info('[Central] malla › asesores', L); mal = null; malSheets = null; render(view); }
+            try { const r = await MallaFile.apply(mal, malFile, $('#up-mal-ret').checked); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } const L = r.asesores, an = L ? [L.nuevos.length ? `${L.nuevos.length} asesor(es) nuevo(s)` : '', L.reingresos.length ? `${L.reingresos.length} reingreso(s)` : '', L.movidos.length ? `${L.movidos.length} cambio(s) de tienda` : '', L.salen.length ? `${L.salen.length} salen` : ''].filter(Boolean).join(', ') : ''; toast(`Malla aplicada en ${r.tiendas} PDV${an ? ' · ' + an : ''}${dn}`, 'ok', 8000); if (L && (L.nuevos.length || L.reingresos.length || L.movidos.length)) console.info('[Central] malla › asesores', L); mal = null; malSheets = null; render(view); }
             finally { busy(e.currentTarget, false); }
         };
     }

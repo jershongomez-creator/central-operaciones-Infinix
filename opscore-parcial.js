@@ -20,7 +20,7 @@ registerModule('parcial', (() => {
         // salvo que el asesor elija otra. Antes se quedaba guardada la del primer parcial y los de las 3 y 5 caían en la 1.
         const d = load(); horaSel = ''; hora = horaAuto();
         flushParc();
-        const vig = (s.asesores || []).filter(a => !isBaja(s, a, (s.cedulas || {})[a])), ase = d.asesores || vig;
+        const vig = storeAdvNames(s), ase = d.asesores || vig;
         v.innerHTML = `<section class="card">
             <div class="row"><span>${storeLogo(s)}</span><div><h2 class="h2">📊 Parcial de venta</h2><p class="mute">${esc(s.tienda)} · escribe lo que llevan vendido hoy y envíalo al grupo. Se guarda para el siguiente parcial.</p></div></div>
             <div class="seg sm wrap" style="margin-top:10px">${PARCIAL_HORAS.map(h => `<button class="seg-btn ${h === hora ? 'active' : ''}" data-h="${esc(h)}">${h === 'Otro' ? 'Otra hora' : '🕐 ' + esc(h)}</button>`).join('')}</div>
