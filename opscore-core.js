@@ -405,7 +405,10 @@ const Data = (() => {
         if (!db) return { synced: false };
         const payload = JSON.parse(JSON.stringify(data)); delete payload.id;
         try { await withTimeout(db.collection(col).doc(id).set(payload), true); setOnline(true); return { synced: true }; }
-        catch (e) { setOnline(false, e); return { synced: false, denied }; }
+        catch (e) {
+            if (e && (e.code === 'invalid-argument' || /maximum|exceeds|too large/i.test(e.message || ''))) { delete mem[col][id]; throw new Error('El archivo quedó muy pesado para la nube (máximo 1 MB por documento). Prueba con otra foto o súbelo como foto en vez de PDF.'); }
+            setOnline(false, e); return { synced: false, denied };
+        }
     }
     async function listRaw(col, filters = []) {
         if (!db) return memList(col, filters);
@@ -2141,4 +2144,69 @@ const InAppCam = (() => {
         catch (err) { toast('Este teléfono no permite pasar la foto: usa 🖼️ Galería.', 'warn'); }
     }, true);
     return { open, ok };
+})();
+
+// ----------------------------------------------------------------------------
+// FOTOS · abrir cualquier foto del teléfono (cámara o galería) sin quedarse sin memoria
+// Antes se leía como texto base64 (FileReader) y se decodificaba entera: con cámaras de 50–108 MP o fotos HEIC
+// (Samsung/iPhone "alta eficiencia") el navegador fallaba con "No se pudo leer la foto". Ahora:
+// 1) se abre directo del archivo (URL temporal), 2) si falla, se decodifica ya reducida (createImageBitmap),
+// 3) si es HEIC, se convierte a JPG (heic2any, se descarga solo la primera vez que hace falta).
+// ----------------------------------------------------------------------------
+const Foto = (() => {
+    let heicLib = null;
+    const sig = async f => { try { return new TextDecoder('latin1').decode(new Uint8Array(await f.slice(0, 16).arrayBuffer())); } catch (e) { return ''; } };
+    const isHeic = async f => /hei[cf]/i.test(f.type || '') || /\.hei[cf]$/i.test(f.name || '') || /ftyp(heic|heix|hevc|heim|heis|mif1|msf1)/.test(await sig(f));
+    const loadHeic = () => heicLib || (heicLib = new Promise((res, rej) => {
+        if (window.heic2any) return res(window.heic2any);
+        const s = document.createElement('script'); s.src = './vendor/heic2any.min.js'; s.async = true;   // heic2any 0.0.4 (MIT), copiado en el repo
+        s.onload = () => window.heic2any ? res(window.heic2any) : rej(new Error('heic'));
+        s.onerror = () => { heicLib = null; rej(new Error('Para abrir fotos HEIC hace falta internet la primera vez (o cambia la cámara a JPG).')); };
+        document.head.appendChild(s);
+    }));
+    const viaImg = blob => new Promise(res => {
+        let u; try { u = URL.createObjectURL(blob); } catch (e) { return res(null); }
+        const im = new Image(); im.decoding = 'async';
+        im.onload = () => res(im.naturalWidth ? { src: im, w: im.naturalWidth, h: im.naturalHeight, done: () => URL.revokeObjectURL(u) } : (URL.revokeObjectURL(u), null));
+        im.onerror = () => { URL.revokeObjectURL(u); res(null); };
+        im.src = u;
+    });
+    const viaBitmap = async (blob, maxSide) => {
+        if (typeof createImageBitmap !== 'function') return null;
+        try { const b = await createImageBitmap(blob, { imageOrientation: 'from-image', resizeWidth: maxSide, resizeQuality: 'high' }); return { src: b, w: b.width, h: b.height, done: () => b.close && b.close() }; }
+        catch (e) { try { const b = await createImageBitmap(blob); return { src: b, w: b.width, h: b.height, done: () => b.close && b.close() }; } catch (e2) { return null; } }
+    };
+    async function open(file, maxSide = 2048) {
+        if (!file || !file.size) throw new Error('La foto llegó vacía: vuelve a tomarla o elígela de la galería.');
+        if (/pdf/i.test(file.type || '') || /\.pdf$/i.test(file.name || '')) throw new Error('Aquí va una foto, no un PDF.');
+        let o = null;
+        if (await isHeic(file)) {
+            o = await viaImg(file);                                   // Safari sí abre HEIC
+            if (!o) { try { const h = await loadHeic(); const j = await h({ blob: file, toType: 'image/jpeg', quality: 0.85 }); o = await viaImg(Array.isArray(j) ? j[0] : j); } catch (e) { console.warn('[Foto] HEIC', e); if (/internet/.test(e.message || '')) throw e; } }
+        } else {
+            o = await viaImg(file);
+            if (!o) o = await viaBitmap(file, maxSide);
+        }
+        if (!o) { console.warn('[Foto] no se pudo abrir', file.type, file.size, file.name); throw new Error(`No se pudo abrir la foto (${(file.type || 'formato desconocido').replace('image/', '').toUpperCase()}, ${(file.size / 1048576).toFixed(1)} MB). Tómala de nuevo con la cámara; si es de la galería, prueba con otra o envíatela por WhatsApp y súbela de nuevo.`); }
+        return o;
+    }
+    // Dibuja la foto en un lienzo W×H: 'cover' recorta para llenar (ay = dónde recorta en vertical: 0 arriba, .5 centro)
+    function canvas(o, W, H, mode = 'cover', ay = 0.5) {
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+        const s = (mode === 'cover' ? Math.max : Math.min)(W / o.w, H / o.h), w = o.w * s, h = o.h * s;
+        if (mode !== 'cover') { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); }
+        g.drawImage(o.src, (W - w) / 2, mode === 'cover' ? (H - h) * ay : (H - h) / 2, w, h);
+        return c;
+    }
+    // JPEG que no pase de maxChars (data URL): baja calidad y, si hace falta, tamaño
+    function jpeg(c, maxChars, q = 0.82) {
+        let cv = c, out = cv.toDataURL('image/jpeg', q);
+        for (let i = 0; out.length > maxChars && i < 8; i++) {
+            if (q > 0.5) q -= 0.08; else { const k = document.createElement('canvas'); k.width = Math.round(cv.width * 0.85); k.height = Math.round(cv.height * 0.85); k.getContext('2d').drawImage(cv, 0, 0, k.width, k.height); cv = k; }
+            out = cv.toDataURL('image/jpeg', q);
+        }
+        return { img: out, w: cv.width, h: cv.height };
+    }
+    return { open, canvas, jpeg, isHeic };
 })();

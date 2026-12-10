@@ -12,7 +12,7 @@ const advPhotoKey = n => slug(n);
 function advisorPhoto(storeId, nombre) {
     const st = storeById(storeId); const f = st && st.fotosAsesor; if (!f || !nombre) return null;
     if (f[advPhotoKey(nombre)]) return f[advPhotoKey(nombre)];
-    const k = Object.keys(f).find(k => sameAdvisor({ nombre: k.replace(/_/g, ' ') }, { nombre }));
+    const k = Object.keys(f).find(k => f[k] && sameAdvisor({ nombre: k.replace(/_/g, ' ') }, { nombre }));
     return k ? f[k] : null;
 }
 // Avatar: foto del asesor o sus iniciales sobre el color de la cadena
@@ -22,18 +22,10 @@ function advisorAvatar(storeId, nombre, size = 44) {
     const ini = String(nombre || '?').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
     return `<span class="adv-av ini" style="width:${size}px;height:${size}px;font-size:${Math.round(size * .38)}px;background:${c.color};color:${c.ink}">${esc(ini)}</span>`;
 }
-// Recorte 3:4 (medio cuerpo) y compresión en el teléfono
-function photoToPortrait(file) {
-    return new Promise((res, rej) => {
-        const r = new FileReader();
-        r.onload = () => { const img = new Image(); img.onload = () => {
-            const W = 360, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H;
-            const s = Math.max(W / img.width, H / img.height), w = img.width * s, h = img.height * s;
-            c.getContext('2d').drawImage(img, (W - w) / 2, Math.min(0, (H - h) * 0.25), w, h);      // prioriza la parte de arriba (rostro)
-            res(c.toDataURL('image/jpeg', 0.72));
-        }; img.onerror = () => rej(new Error('No se pudo leer la foto')); img.src = r.result; };
-        r.onerror = () => rej(new Error('No se pudo leer la foto')); r.readAsDataURL(file);
-    });
+// Recorte 3:4 (medio cuerpo) y compresión en el teléfono; prioriza la parte de arriba (rostro)
+async function photoToPortrait(file) {
+    const o = await Foto.open(file, 1200);
+    try { return Foto.jpeg(Foto.canvas(o, 360, 480, 'cover', 0.25), 60000, 0.78).img; } finally { if (o.done) o.done(); }
 }
 function openAdvisorPhotos(storeId, onDone) {
     const st = storeById(storeId); if (!st) return;
@@ -50,15 +42,17 @@ function openAdvisorPhotos(storeId, onDone) {
         $('#ph-grid', m).innerHTML = list.map(n => { const f = fotos[advPhotoKey(n)]; return `<div class="ph-card">
             ${f ? `<img src="${f}" alt="${esc(n)}">` : `<div class="ph-empty">${advisorAvatar(st.id, n, 72)}<small>Sin foto</small></div>`}
             <b>${esc(n)}</b>
-            <label class="btn btn-primary sm">📷 ${f ? 'Cambiar' : 'Tomar / subir'}<input type="file" accept="image/*" capture="user" data-ph="${esc(n)}" hidden></label>
+            <label class="btn btn-primary sm">📷 ${f ? 'Cámara' : 'Tomar foto'}<input type="file" accept="image/*" capture="user" data-ph="${esc(n)}" hidden></label><label class="btn btn-ghost sm">🖼️ Galería<input type="file" accept="image/*" data-ph="${esc(n)}" hidden></label>
             ${f ? `<button class="btn btn-link sm" data-phdel="${esc(n)}">Quitar</button>` : ''}</div>`; }).join('') || '<p class="empty">Registra los asesores en Ajustes de tienda.</p>';
     };
     const save = async () => { st.fotosAsesor = { ...fotos }; await Data.set(COL.stores, st.id, { fotosAsesor: st.fotosAsesor, updatedAt: Date.now() }, true); };
     m.addEventListener('change', async e => {
         const n = e.target.dataset.ph, file = e.target.files && e.target.files[0]; if (!n || !file) return;
-        try { fotos[advPhotoKey(n)] = await photoToPortrait(file); paint(); await save(); toast(`Foto de ${n.split(' ')[0]} guardada ✅`, 'ok'); } catch (err) { toast(err.message, 'error'); }
+        const lab = e.target.closest('label'); if (lab) lab.classList.add('loading');
+        try { fotos[advPhotoKey(n)] = await photoToPortrait(file); paint(); await save(); toast(`Foto de ${n.split(' ')[0]} guardada ✅`, 'ok'); } catch (err) { toast(err.message || 'No se pudo guardar la foto', 'error', 7000); }
+        finally { e.target.value = ''; if (lab) lab.classList.remove('loading'); }
     });
-    m.addEventListener('click', async e => { const d = e.target.closest('[data-phdel]'); if (d) { delete fotos[advPhotoKey(d.dataset.phdel)]; paint(); await save(); } });
+    m.addEventListener('click', async e => { const d = e.target.closest('[data-phdel]'); if (d) { fotos[advPhotoKey(d.dataset.phdel)] = null; paint(); await save(); } });   // null (no delete): la nube une los mapas y no borraría la foto
     $('#ph-close', m).onclick = () => { closeModal(m); if (onDone) onDone(); };
     paint();
 }

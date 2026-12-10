@@ -378,26 +378,19 @@ registerModule('m3', (() => {
         });
     }
 
-    // Compresión y recorte 4:3 en el cliente (equivale a object-fit: cover)
-    function onPhoto(input) {
+    // Compresión y recorte 4:3 en el teléfono (equivale a object-fit: cover). Sirve con cámara o galería, JPG, PNG o HEIC.
+    async function onPhoto(input) {
         const i = int(input.dataset.foto), file = input.files && input.files[0]; if (!file) return;
-        const reader = new FileReader();                 // data URL: nunca "mancha" el lienzo
-        reader.onload = () => {
-            const img = new Image();
-            img.onload = () => {
-                const W = 960, H = 720, c = document.createElement('canvas'); c.width = W; c.height = H;
-                const s = Math.max(W / img.width, H / img.height), w = img.width * s, h = img.height * s;
-                c.getContext('2d').drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
-                fotos[i] = c.toDataURL('image/jpeg', 0.82);
-                const m = document.createElement('canvas'); m.width = 800; m.height = 600; m.getContext('2d').drawImage(c, 0, 0, 800, 600);
-                minis[i] = m.toDataURL('image/jpeg', 0.72);          // miniatura que viaja al cierre de actividades
-                paint();
-            };
-            img.onerror = () => toast('No se pudo leer la foto.', 'error');
-            img.src = reader.result;
-        };
-        reader.onerror = () => toast('No se pudo leer la foto.', 'error');
-        reader.readAsDataURL(file);
+        const lab = input.closest('label'); if (lab) lab.classList.add('loading');
+        let o = null;
+        try {
+            o = await Foto.open(file, 1600);
+            const c = Foto.canvas(o, 960, 720, 'cover');
+            fotos[i] = Foto.jpeg(c, 260000, 0.82).img;
+            minis[i] = Foto.jpeg(Foto.canvas({ src: c, w: 960, h: 720 }, 800, 600), 150000, 0.72).img;   // miniatura que viaja al cierre de actividades (3 caben en el reporte)
+            paint();
+        } catch (e) { toast(e.message || 'No se pudo abrir la foto.', 'error', 7000); }
+        finally { if (o && o.done) o.done(); input.value = ''; if (lab) lab.classList.remove('loading'); }
     }
 
     function buildDoc() {

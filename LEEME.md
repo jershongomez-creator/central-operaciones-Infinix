@@ -341,6 +341,13 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - **60 uds retenidas**: al retirar o eliminar un asesor se pregunta si se mantienen sus unidades de target (60 por defecto, editable). Se suman al target de la tienda ese mes (`metaRetenida`); el reemplazo trae su propia meta (zona 1.700 → 1.760). Con la malla se retienen 60 uds de quien sale y vendió este mes (casilla en la vista previa). Se editan en Gestión › Asesores › ✏️ uds retenidas.
 - **Referencias**: solo supervisor, formador o coordinador activan o desactivan (Gestión › Tiendas › 📦), incluso las que tienen target; la decisión vale el mes. Sin decisión, una referencia está activa si tiene target, inventario, venta este mes o tuvo inventario en algún momento del mes: agotarse no la apaga.
 
+## 5z. v1.26.1 · carga de fotos
+- Todas las fotos (reporte de visita de supervisor/formador/coordinador, foto del asesor, cargas administrativas, mesa, facturas IMEI, legalizaciones) pasan por `Foto.open` (`opscore-core.js`): se abren directo del archivo (sin convertir a texto), con respaldo `createImageBitmap` reducido para cámaras de 50–108 MP, y las **HEIC** (Samsung/iPhone "alta eficiencia") se convierten a JPG con `vendor/heic2any.min.js` (se descarga solo cuando llega una HEIC). Respeta la orientación de la cámara.
+- Si una foto no abre, el mensaje dice el formato y el peso. Después de un error se puede volver a elegir la misma foto (antes no pasaba nada).
+- La foto de la **mesa** ya no se rechaza si llega vertical: se arma horizontal con la foto completa y fondo difuminado.
+- Foto del asesor: botones **Cámara** y **Galería** (antes solo abría la cámara frontal). Quitar una foto ya la quita también en la nube.
+- Pesos: evidencias del reporte ≤ 260 KB y miniaturas ≤ 150 KB (3 caben de sobra en el documento de 1 MB), foto del asesor ≤ 60 KB, cargas administrativas ≤ 850 KB. Si algo pasa de 1 MB, la app lo dice en vez de quedarse "guardado en el teléfono".
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).

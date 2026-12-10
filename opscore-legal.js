@@ -130,7 +130,7 @@ registerModule('obseq', (() => {
             const lx = e.target.closest('[data-oblx]'); if (lx && await confirmBox('¿Quitar este registro de merchandising?', 'Quitar')) { await Obseq.saveLotes(s, Obseq.lotes(s).filter(l => l.id !== lx.dataset.oblx)); paint(); }
         };
         $$('[data-obup]', view).forEach(inp => inp.onchange = async () => {
-            const f = inp.files && inp.files[0]; if (!f || busyUp) return; if (!canWrite()) return;
+            const f = inp.files && inp.files[0]; if (!f) return; if (busyUp) { toast('Espera: todavía se está subiendo la anterior.', 'warn'); inp.value = ''; return; } if (!canWrite()) { inp.value = ''; return; }
             const lote = Obseq.estado(s, docs).find(l => l.id === inp.dataset.obup), uds = Math.min(lote.pend, Math.max(1, int(($(`[data-obu="${lote.id}"]`, view) || {}).value)));
             busyUp = true; const lab = inp.closest('label'); if (lab) lab.classList.add('loading');
             try { const d = await Obseq.upload(s, lote, uds, f); docs.unshift(d); toast('Legalización cargada ✔', 'ok'); }

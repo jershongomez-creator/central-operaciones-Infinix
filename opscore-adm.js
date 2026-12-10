@@ -80,39 +80,46 @@ function admPendientes(st) {
 const admPlanSemanaPend = st => { const W = admWeekOf(todayStr()); return int(((admSum(st, W.ym)).plan || {})[W.w]) === 0; };
 
 // ---- Foto: reducir, marca de agua y base64 (cabe en un documento de Firestore) -----------------
-function admPhoto(file, mark, opts = {}) {
-    return new Promise((res, rej) => {
-        const r = new FileReader();
-        r.onerror = () => rej(new Error('No se pudo leer la foto'));
-        r.onload = () => {
-            const img = new Image();
-            img.onerror = () => rej(new Error('El archivo no es una imagen válida'));
-            img.onload = () => {
-                if (opts.horizontal && img.height > img.width) return rej(new Error('La foto de la mesa debe ser HORIZONTAL: gira el teléfono y tómala de nuevo.'));
-                const draw = (maxSide, q) => {
-                    const s = Math.min(1, maxSide / Math.max(img.width, img.height)), W = Math.round(img.width * s), H = Math.round(img.height * s);
-                    const c = document.createElement('canvas'); c.width = W; c.height = H;
-                    const g = c.getContext('2d'); g.drawImage(img, 0, 0, W, H);
-                    // Marca de agua: franja inferior con los datos y el sello Infinix en diagonal, tenue
-                    const fs = Math.max(14, Math.round(Math.min(W, H) * 0.032)), band = Math.round(fs * 3.1);
-                    g.save(); g.translate(W / 2, H / 2); g.rotate(-Math.atan2(H, W)); g.font = `900 ${Math.round(Math.min(W, H) * 0.16)}px Arial, sans-serif`;
-                    g.fillStyle = 'rgba(255,255,255,0.13)'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('INFINIX', 0, 0); g.restore();
-                    g.fillStyle = 'rgba(0,0,0,0.62)'; g.fillRect(0, H - band, W, band);
-                    g.fillStyle = '#00C853'; g.fillRect(0, H - band, Math.round(fs * 0.4), band);
-                    g.fillStyle = '#fff'; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
-                    g.font = `800 ${fs}px Arial, sans-serif`; g.fillText(mark[0], fs, H - band + fs * 1.25, W - fs * 2);
-                    g.font = `500 ${Math.round(fs * 0.82)}px Arial, sans-serif`; g.fillText(mark[1], fs, H - band + fs * 2.45, W - fs * 2);
-                    return { img: c.toDataURL('image/jpeg', q), w: W, h: H };
-                };
-                let out = draw(1600, 0.72);
-                if (out.img.length > 850000) out = draw(1280, 0.62);
-                if (out.img.length > 850000) out = draw(1024, 0.55);
-                res(out);
-            };
-            img.src = r.result;
+// Abre la foto con Foto.open (cámara o galería, JPG/PNG/HEIC, fotos de 50–108 MP sin quedarse sin memoria).
+// opts.horizontal (foto de la mesa): si llega vertical ya no se rechaza; se arma en formato horizontal con la foto
+// completa al centro y el fondo difuminado, así no se pierde nada de la mesa.
+async function admPhoto(file, mark, opts = {}) {
+    const o = await Foto.open(file, 2048);
+    try {
+        const vertical = opts.horizontal && o.h > o.w;
+        const draw = (maxSide, q) => {
+            let W, H, c, g;
+            if (vertical) {
+                H = Math.min(maxSide * 0.75, o.h); W = Math.round(H * 4 / 3); H = Math.round(H);
+                c = document.createElement('canvas'); c.width = W; c.height = H; g = c.getContext('2d');
+                const sb = Math.max(W / o.w, H / o.h);
+                try { g.filter = 'blur(18px) brightness(0.8)'; } catch (e) { }
+                g.drawImage(o.src, (W - o.w * sb) / 2, (H - o.h * sb) / 2, o.w * sb, o.h * sb);
+                g.filter = 'none'; g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, W, H);
+                const sf = Math.min(W / o.w, H / o.h); g.imageSmoothingQuality = 'high';
+                g.drawImage(o.src, (W - o.w * sf) / 2, (H - o.h * sf) / 2, o.w * sf, o.h * sf);
+            } else {
+                const s = Math.min(1, maxSide / Math.max(o.w, o.h)); W = Math.round(o.w * s); H = Math.round(o.h * s);
+                c = document.createElement('canvas'); c.width = W; c.height = H; g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+                g.drawImage(o.src, 0, 0, W, H);
+            }
+            // Marca de agua: franja inferior con los datos y el sello Infinix en diagonal, tenue
+            const fs = Math.max(14, Math.round(Math.min(W, H) * 0.032)), band = Math.round(fs * 3.1);
+            g.save(); g.translate(W / 2, H / 2); g.rotate(-Math.atan2(H, W)); g.font = `900 ${Math.round(Math.min(W, H) * 0.16)}px Arial, sans-serif`;
+            g.fillStyle = 'rgba(255,255,255,0.13)'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('INFINIX', 0, 0); g.restore();
+            g.fillStyle = 'rgba(0,0,0,0.62)'; g.fillRect(0, H - band, W, band);
+            g.fillStyle = '#00C853'; g.fillRect(0, H - band, Math.round(fs * 0.4), band);
+            g.fillStyle = '#fff'; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+            g.font = `800 ${fs}px Arial, sans-serif`; g.fillText(mark[0], fs, H - band + fs * 1.25, W - fs * 2);
+            g.font = `500 ${Math.round(fs * 0.82)}px Arial, sans-serif`; g.fillText(mark[1], fs, H - band + fs * 2.45, W - fs * 2);
+            return { img: c.toDataURL('image/jpeg', q), w: W, h: H };
         };
-        r.readAsDataURL(file);
-    });
+        let out = draw(1600, 0.72);
+        if (out.img.length > 850000) out = draw(1280, 0.62);
+        if (out.img.length > 850000) out = draw(1024, 0.55);
+        if (out.img.length > 850000) out = draw(800, 0.5);
+        return out;
+    } finally { if (o.done) o.done(); }
 }
 
 // ---- Datos -----------------------------------------------------------------------------------
@@ -243,7 +250,7 @@ registerModule('adm', (() => {
         return S;
     }
     async function upload(tipo, slot, file, inp) {
-        const s = st(); if (busyUp) return; if (!canWrite()) return;
+        const s = st(); if (busyUp) { toast('Espera: todavía se está subiendo la foto anterior.', 'warn'); inp.value = ''; return; } if (!canWrite()) { inp.value = ''; return; }
         const meta = { tipo, ym, period: tipo === 'plan' ? semana : ym, slot: slot || tipo };
         if (tipo === 'sample') {
             meta.ref = ($('#adm-ref').value || '').trim(); meta.imei = ($('#adm-imei').value || '').replace(/\D/g, '');
