@@ -49,18 +49,9 @@ async function listByZones(kind, zonas) {
 const ImeiFac = (() => {
     const idOf = (stId, imei) => `fac_${stId}_${String(imei).replace(/\D/g, '')}`;
     const byStore = async stId => Data.listRaw(COL.zoneReports, [['kind', '==', 'imeiFac'], ['storeId', '==', stId]]).catch(() => []);
-    // Limpieza: si la última data plana del mes de la venta (con columna de activación) ya no trae el IMEI como inactivo,
-    // la factura ya no sirve y se borra de la nube. Las de meses anteriores al pasado también se borran.
-    async function cleanup(docs) {
-        const prev = addDays(todayStr().slice(0, 7) + '-01', -1).slice(0, 7), keep = [];
-        for (const d of docs) {
-            const st = storeById(d.storeId), sn = st && State.zoneSnaps ? State.zoneSnaps[st.zona] : null, S = sn && sn.stores ? sn.stores[d.storeId] : null;
-            const viejo = (d.month || '') < prev;
-            const activo = sn && !sn.seed && sn.month === d.month && sn.columns && sn.columns.activation && (sn.updatedAt || 0) > (d.at || 0) && !((S && S.inact) || []).some(r => String(r.imei) === String(d.imei));
-            if (viejo || activo) { try { await docDelete(d); } catch (e) { keep.push(d); } } else keep.push(d);
-        }
-        return keep;
-    }
+    // Las facturas se quedan en la nube (también las de meses anteriores) hasta que el Administrador las borre en
+    // Gestión › Configuración › Liberar espacio. Antes se borraban solas al mes siguiente o cuando el IMEI salía activo.
+    const cleanup = async docs => docs;
     async function upload(st, r, file) {
         return docUpload(st, file, idOf(st.id, r.imei), { kind: 'imeiFac', imei: String(r.imei), ref: r.ref || '', asesor: r.a || '', f: r.f || '', month: (r.f || todayStr()).slice(0, 7) }, `Factura IMEI ${r.imei} · ${r.ref || ''}`);
     }
@@ -153,13 +144,15 @@ async function paintObseqLeaders(box, stores) {
     box.innerHTML = `<div class="zg-kpis"><div class="hl"><span>Pendientes por legalizar</span><b class="${tot('pend') ? 'r' : 'g'}">${tot('pend')}</b><em>${R.filter(r => r.pend).length} tienda(s) con pendientes</em></div><div><span>Recibidas</span><b>${tot('rec')}</b><em>unidades de merchandising</em></div><div><span>Legalizadas</span><b>${tot('leg')}</b><em>${docs.length} archivo(s)</em></div></div>
         ${R.length ? R.map((r, i) => `<details class="card acc ob-st" ${i < 3 && r.pend ? 'open' : ''}><summary><span>${storeLogo(r.st, 'xs')} <b>${esc(r.st.tienda)}</b> <small class="mute">${esc(r.st.zona || '')}</small></span><span class="row" style="gap:6px"><i class="pill ${r.pend ? 'warn' : 'ok'}">${r.pend ? r.pend + ' pendientes' : '✓ al día'}</i><i class="pill">${r.leg}/${r.rec}</i></span></summary>
             <table class="tbl compact"><thead><tr><th class="l">Merchandising</th><th>Recibidas</th><th>Legalizadas</th><th>Pendientes</th></tr></thead><tbody>${r.E.map(l => `<tr><td class="l"><b>${esc(l.item)}</b> <small class="mute">${esc((l.fecha || '').slice(5))}</small></td><td>${int(l.cant)}</td><td>${l.leg}</td><td class="${l.pend ? 'r' : 'g'}"><b>${l.pend}</b></td></tr>`).join('')}</tbody></table>
-            ${r.D.length ? `<div class="ob-files">${r.D.map(d => `<div><span>${d.pdf ? '📄' : '🖼️'} ${esc(d.item || '')} · ${int(d.uds) || 1} ud · ${esc((d.fecha || '').slice(5))}</span><button class="btn btn-ghost sm" data-obdl="${esc(d.id)}">⬇️</button></div>`).join('')}</div>
+            ${r.D.length ? `<div class="ob-files">${r.D.map(d => `<div><span>${d.pdf ? '📄' : '🖼️'} ${esc(d.item || '')} · ${int(d.uds) || 1} ud · ${esc((d.fecha || '').slice(8))}/${esc((d.fecha || '').slice(5, 7))}</span><button class="btn btn-ghost sm" data-obdl="${esc(d.id)}">⬇️</button></div>`).join('')}</div>
             <button class="btn btn-primary sm" data-obdla="${esc(r.st.id)}" style="margin-top:6px">⬇️ Descargar las ${r.D.length} legalizaciones de la tienda</button>` : '<p class="hint">Aún no sube legalizaciones.</p>'}</details>`).join('') : '<div class="card empty">Ninguna tienda ha registrado merchandising en este filtro.</div>'}
-        <p class="hint">La tienda registra lo que le llega (tipo y cantidad) en 🎁 Obsequios y sube la legalización de cada entrega. Aquí descargas los archivos para cargarlos en la otra plataforma.</p>`;
+        ${docs.length ? `<div class="row wrap" style="gap:6px;margin-top:10px">${[...new Set(docs.map(d => d.ym || (d.fecha || '').slice(0, 7)).filter(Boolean))].sort().reverse().map(ym => `<button class="btn btn-ghost sm" data-obzip="${esc(ym)}">⬇️ ZIP ${esc(mesLargo(ym))} (${docs.filter(d => (d.ym || (d.fecha || '').slice(0, 7)) === ym).length})</button>`).join('')}</div>` : ''}
+        <p class="hint">La tienda registra lo que le llega (tipo y cantidad) en 🎁 Obsequios y sube la legalización de cada entrega. Aquí descargas los archivos para cargarlos en la otra plataforma; varias a la vez bajan en un ZIP. Las de meses anteriores siguen aquí hasta que el Administrador las borre.</p>`;
     const name = (d, n) => docFileName(d, `legalizacion_${slug(d.item || 'obsequio')}_${d.fecha || ''}_${n}`);
     box.onclick = async e => {
         const b = e.target.closest('[data-obdl]'); if (b) { const d = docs.find(x => x.id === b.dataset.obdl); if (d) await docDownload(d, name(d, d.id.slice(-5))); return; }
-        const a = e.target.closest('[data-obdla]'); if (a) { busy(a, true); const D = docs.filter(x => x.storeId === a.dataset.obdla); for (let i = 0; i < D.length; i++) { await docDownload(D[i], name(D[i], i + 1)); await new Promise(r => setTimeout(r, 450)); } busy(a, false); }
+        const a = e.target.closest('[data-obdla]'); if (a) { const D = docs.filter(x => x.storeId === a.dataset.obdla); await downloadDocs(D, (d, i) => name(d, i + 1), `legalizaciones_${slug(D[0] ? D[0].tienda : 'tienda')}`, a); return; }
+        const z = e.target.closest('[data-obzip]'); if (z) { const ym = z.dataset.obzip, D = docs.filter(x => !ym || (x.ym || (x.fecha || '').slice(0, 7)) === ym); await downloadDocs(D, (d, i) => name(d, i + 1), `legalizaciones_${ym || 'todas'}`, z); }
     };
 }
 // Ver un archivo cargado (foto en grande o PDF para descargar)

@@ -209,7 +209,9 @@ const Advisor = (() => {
 })();
 
 registerModule('calc', (() => {
-    let asesor = '', units = {}, targets = {}, src = '', closures = [], saveT = null, accU = {};
+    let asesor = '', units = {}, targets = {}, src = '', closures = [], saveT = null, accU = {}, calcYM = '', calcDoc = null;
+    const cerrado = () => !!calcYM && calcYM !== todayStr().slice(0, 7);
+    const enMes = fn => { const st = currentStore(); return st && cerrado() ? inMonth(st.zona, calcYM, calcDoc, fn) : fn(); };
 
     const plan = () => State.comisiones || DEFAULT_COMISIONES;
     const valor = k => int((plan().valores || {})[k]);
@@ -231,18 +233,23 @@ registerModule('calc', (() => {
         const st = currentStore();
         if (!st) { view.innerHTML = '<div class="card">Sesión de tienda no válida.</div>'; return; }
         try { await ZoneData.load(st.zona, todayStr().slice(0, 7)); } catch (e) { /* sin data */ }
+        if (calcYM !== prevYM()) calcYM = todayStr().slice(0, 7);
+        calcDoc = cerrado() ? await monthSnap(st.zona, calcYM) : null;
         if (typeof Evals !== 'undefined') await Evals.ensureLoaded([st.zona]);
         // Asesores: los configurados en la tienda + los que aparecen en la data de zona con otro nombre
         // Solo asesores activos: los retirados siguen en la venta de la tienda pero ya no se reparten target
-        const as = activeAdvisors(st).map(a => a.nombre);
+        let as = activeAdvisors(st).map(a => a.nombre);
+        if (cerrado()) { const Zp = calcDoc && calcDoc.stores && calcDoc.stores[st.id]; const dat = Object.keys((Zp && Zp.asesores) || {}).filter(n => !isElim(n, (Zp.asesores[n] || {}).cedula)); as = [...as.filter(a => dat.some(n => sameName(n, a))), ...dat.filter(n => !as.some(a => sameName(n, a)))]; }
         const refOn = new Set(storeRefs(st).map(m => m.key)), accOn = new Set(storeAccs(st).map(a => a.key));
         asesor = as[0] || '';
-        view.innerHTML = `
+        view.innerHTML = enMes(() => `
         <section class="card">
             <div class="row between wrap">
                 <div class="row">${storeLogo(st)}<div><h2 class="h2">Calculadora comercial Infinix</h2><p class="mute">${esc(st.tienda)} · ¿cuánto llevo y cuánto gano?</p></div></div>
                 <span class="badge" title="Target del PDV">Target PDV ${storeMetaMes(st)} uds · ${as.length} asesor(es)</span>
             </div>
+            <label class="lbl">Mes</label>${monthPickHTML(calcYM, 'cc-mes')}
+            ${cerrado() ? `<p class="hint">📅 Estás viendo <b>${esc(mesLargo(calcYM))}</b> con su plan de incentivos: unidades de la última data guardada de ese mes. Sirve para revisar la liquidación que se paga hasta el 15.</p>` : ''}
             <label class="lbl">Asesor</label>
             <div class="chips" id="cc-as">${as.map((a, i) => `<label class="chip"><input type="radio" name="cc-as" value="${esc(a)}" ${i === 0 ? 'checked' : ''}><span>${esc(a)}${(st.asesores || []).includes(a) ? '' : ' <small class="mute">(data)</small>'}</span></label>`).join('') || '<span class="mute">Configura los asesores en ⚙️ Ajustes de tienda.</span>'}</div>
             <p class="hint" id="cc-src"></p>
@@ -263,9 +270,9 @@ registerModule('calc', (() => {
         </section>
         <section class="card" id="cc-scheme"></section>
         <section class="card cc-money" id="cc-money"></section>
-        ${actionBarHTML()}`;
+        ${actionBarHTML()}`);
 
-        view.addEventListener('change', e => { if (e.target.name === 'cc-as') { asesor = e.target.value; prefill(); } });
+        view.addEventListener('change', e => { if (e.target.name === 'cc-as') { asesor = e.target.value; prefill(); } if (e.target.name === 'cc-mes') { calcYM = e.target.value; render(view); } });
         view.addEventListener('click', e => { const b = e.target.closest('.stp button'); if (!b) return; const i = $('input', b.parentElement); i.value = Math.max(0, int(i.value) + int(b.dataset.d)); i.dispatchEvent(new Event('input', { bubbles: true })); });
         view.addEventListener('input', e => {
             const id = e.target.id || '';
@@ -275,16 +282,16 @@ registerModule('calc', (() => {
                 units[k] = nv; src = 'manual'; paint();
             }
             if (id.startsWith('cc-a-')) { accU[id.slice(5)] = int(e.target.value); paint(); }
-            if (id.startsWith('cc-t-')) { targets[id.slice(5)] = int(e.target.value); paint(); saveTargets(); }
+            if (id.startsWith('cc-t-')) { targets[id.slice(5)] = int(e.target.value); paint(); if (!cerrado()) saveTargets(); }
         });
         $('#cc-ficha').onclick = () => { if (!asesor) return toast('Elige el asesor.', 'warn'); openAdvisorFicha(`${st.id}|${slug(asesor)}`); };
         ReportActions.bind(view, {
             title: 'Calculadora comercial Infinix',
             validate: () => asesor ? null : 'Elige el asesor.',
-            filename: () => `Calculadora_${slug(asesor)}_${todayStr()}.png`,
-            build: stage => buildCalcCanvas(stage, st, asesor, units, targets, calc(total()), src)
+            filename: () => `Calculadora_${slug(asesor)}_${cerrado() ? calcYM : todayStr()}.png`,
+            build: stage => enMes(() => buildCalcCanvas(stage, st, asesor, units, targets, calc(total()), src))
         });
-        closures = await fetchStoreClosures(st.id, todayStr());
+        closures = await fetchStoreClosures(st.id, cerrado() ? calcYM + '-' + pad2(daysInMonth(calcYM)) : todayStr());
         if ($('#cc-kpis')) prefill();
     }
     const total = () => sum(INFINIX_MODELS.map(m => int(units[m.key])));
@@ -316,16 +323,17 @@ registerModule('calc', (() => {
     }
 
     // Prellenado: 1) data de zona por asesor · 2) cierres de la tienda (si es el único asesor) · 3) en cero
-    function prefill() {
+    function prefill() { return enMes(prefill0); }
+    function prefill0() {
         const st = currentStore(); units = {}; src = '';
-        targets = loadTargets(st);
+        targets = cerrado() ? {} : loadTargets(st);
         const Z = ZoneData.forStore(st.id);
         if (Z && Z.asesores) {
             const key = Object.keys(Z.asesores).find(k => sameName(k, asesor));
             if (key) { units = { ...Z.asesores[key].ventas, ...tramoUnits(Z.asesores[key].drr) }; src = `data de zona del ${Z.corte} (${esc(key)})`; }
         }
         if (!src) {
-            const c = computeStore(st, closures, todayStr());
+            const c = computeStore(st, closures, cerrado() ? calcYM + '-' + pad2(daysInMonth(calcYM)) : todayStr());
             if (storeAdvNames(st).length === 1 && c.infMes > 0) { c.models.forEach(m => { units[m.key] = m.mes; }); src = `cierres diarios de la tienda (${c.cierresMes} cierres del mes)`; }
         }
         $$('#view tr[data-ref]').forEach(tr => { if (int(units[tr.dataset.ref]) > 0) tr.hidden = false; });      // vendió una referencia que no está en la lista: se muestra
@@ -334,12 +342,13 @@ registerModule('calc', (() => {
         paint();
     }
 
-    function paint() {
+    function paint() { return enMes(paint0); }
+    function paint0() {
         const t = total(), tt = totalT(), r = calc(t), P = { ...plan(), chain: r.P.chain };
         $('#cc-tot').textContent = `${t} uds · target ${tt}`;
         INFINIX_MODELS.forEach(m => { const p = $('#cc-p-' + m.key), g = $('#cc-g-' + m.key); const tg = int(targets[m.key]), u = int(units[m.key]); if (p) p.innerHTML = tg > 0 ? `<i class="pill ${semaforo(u / tg).cls}">${Math.round(u / tg * 100)}%</i>` : '—'; if (g) g.innerHTML = `<b style="color:${r.abierto ? '#047857' : '#94A3B8'}">${money(speedRef(m.key, units, P.chain))}</b>${tramosFor(P.chain).some(t => t.key === m.key && int(units[tramoTag(t)])) ? `<br><small class="mute">${tramosFor(P.chain).filter(t => t.key === m.key).map(t => `${int(units[tramoTag(t)])} a ${money(t.valor)}`).join('')}</small>` : ''}`; });
         INFINIX_ACCESSORIES.forEach(a => { const g = $('#cc-ag-' + a.key); if (g) g.innerHTML = `<b>${money(int(accU[a.key]) * (planValoresAcc()[a.key] || 0))}</b>`; });
-        const K = r.I, P2 = r.P, left = Math.max(0, daysInMonth(todayStr().slice(0, 7)) - new Date().getDate() + 1);
+        const K = r.I, P2 = r.P, left = cerrado() ? 0 : Math.max(0, daysInMonth(todayStr().slice(0, 7)) - new Date().getDate() + 1);
         const perDay = n => left > 0 ? fmt1(Math.max(0, n - t) / left) : Math.max(0, n - t);
         const step = (lbl, meta, premio, ok) => `<div class="ac-step ${ok ? 'ok' : ''}"><i>${ok ? '✅' : '🔒'}</i><div><b>${lbl}</b><small>${meta} uds${premio ? ' · ' + money(premio) : ''}</small></div><em>${ok ? 'Logrado' : `Faltan <b>${meta - t}</b>`}</em></div>`;
         $('#cc-kpis').innerHTML = `
@@ -348,7 +357,7 @@ registerModule('calc', (() => {
             <div class="kpi"><span>Llevas ganado</span><b>${money(K.total)}</b><small>speeds ${money(K.speeds)}${K.kpi ? ` + ROI ${money(K.kpi)}` : ''}${K.acc ? ` + accesorios ${money(K.acc)}` : ''}</small></div>
             <div class="kpi"><span>Siguiente premio</span><b>${K.next ? K.next.meta + ' uds' : '🏆'}</b><small>${K.next ? `Faltan ${K.falta} · ${esc(K.next.label)}` : 'Alcanzaste el ROI 3'}</small></div>`;
         // Mi dinero del mes: lo ya ganado, lo acumulado sin desbloquear (en gris) y cuánto quedaría si sigue a este ritmo
-        const dIdx = new Date().getDate(), dim = daysInMonth(todayStr().slice(0, 7)), f = t > 0 ? Math.max(1, dim / Math.max(1, dIdx)) : 1;
+        const dIdx = new Date().getDate(), dim = daysInMonth(todayStr().slice(0, 7)), f = t > 0 && !cerrado() ? Math.max(1, dim / Math.max(1, dIdx)) : 1;
         const uP = tramoProj(units, Object.fromEntries(INFINIX_MODELS.map(m => [m.key, Math.round(int(units[m.key]) * f)])), todayStr()), aP = Object.fromEntries(Object.entries(accU).map(([k, v]) => [k, Math.round(int(v) * f)]));
         const KP = incentivo(uP, P2, aP), tP = sum(Object.values(uP)), pctLl = P2.base ? Math.min(100, Math.round(t / P2.base * 100)) : 100;
         $('#cc-money').innerHTML = `<h3 class="h3">💰 Mi dinero del mes</h3>

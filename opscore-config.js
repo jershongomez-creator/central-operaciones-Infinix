@@ -3,7 +3,7 @@
 // Todo lo editable por negocio vive en este archivo.
 // ============================================================================
 
-const OPS_VERSION = '1.26.1';
+const OPS_VERSION = '1.27.0';
 const APP_NAME = 'Central de Operaciones';
 
 // --- Firebase: proyecto propio de OpsCore -------------------------------------
@@ -243,7 +243,9 @@ const PLANES_HIST = {
     nov2026: { valores: { 'smart-20': 2000, 'hot-60-pro': 0, 'hot-70': 7000, 'hot-70-pro-5g': 16000, 'note-edge': 16000, 'note-60': 15000, 'note-60-pro': 20000, 'gt-50-pro': 50000, 'note-60-ultra': 80000 }, valoresAcc: { 'xbuds-h5': 10000, 'xpad-30e': 10000, 'gt-5-pro': 10000 }, roi1: { exito: 50, alkosto: 60, ktronix: 50, falabella: 50, cencosud: 50, wom: 50, olimpica: 50 } }
 };
 // Plan que rige según el mes de hoy: noviembre 2026 o antes → plan de noviembre; desde diciembre → PLAN_ID
-const planMes = () => (typeof todayStr === 'function' && todayStr().slice(0, 7) <= '2026-11') ? 'nov2026' : PLAN_ID;
+// Mes que se está viendo: el en curso o, en Mi central y la calculadora, el mes anterior (las comisiones se pagan hasta el 15)
+const viewYM = () => (typeof State !== 'undefined' && State.viewMonth) || (typeof todayStr === 'function' ? todayStr().slice(0, 7) : '');
+const planMes = () => viewYM() <= '2026-11' ? 'nov2026' : PLAN_ID;
 const planTerminos = () => planMes() === 'nov2026' ? PLAN_TERMINOS_NOV : PLAN_TERMINOS;
 const planMesLabel = () => ({ dic2026: 'diciembre 2026', nov2026: 'noviembre 2026' })[planMes()] || planMes();
 // ROI 1 (llave de los speeds) por cadena, en unidades del asesor en el mes
@@ -302,7 +304,7 @@ const planValoresAcc = () => planMes() !== PLAN_ID ? { ...PLANES_HIST[planMes()]
 // Tramos con otro valor de speed por fechas y cadena: SOLO en Éxito, el Note 60 Pro vendido del 23 al 30 de noviembre paga
 // $10.000 (del 1 al 22, $20.000). En las demás cadenas sigue en $20.000 todo el mes.
 const SPEED_TRAMOS = [{ key: 'note-60-pro', desde: '2026-11-23', hasta: '2026-11-30', valor: 10000, label: 'del 23 al 30 de nov.', chains: ['exito'] }];
-const tramosFor = chain => { const m1 = (typeof todayStr === 'function' ? todayStr().slice(0, 7) : '') + '-01'; return SPEED_TRAMOS.filter(t => t.hasta >= m1 && (!t.chains || (chain && t.chains.includes(chain)))); };
+const tramosFor = chain => { const m1 = viewYM() + '-01'; return SPEED_TRAMOS.filter(t => t.hasta >= m1 && (!t.chains || (chain && t.chains.includes(chain)))); };
 const tramoTag = t => t.key + '@' + t.desde;
 // Unidades de cada tramo, de la venta diaria por referencia ({ 'AAAA-MM-DD': { ref: uds } })
 function tramoUnits(drr) { const o = {}; SPEED_TRAMOS.forEach(t => { o[tramoTag(t)] = Object.entries(drr || {}).filter(([d]) => d >= t.desde && d <= t.hasta).reduce((s, [, r]) => s + (Math.round(+((r || {})[t.key]) || 0)), 0); }); return o; }

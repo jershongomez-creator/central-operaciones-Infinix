@@ -1830,9 +1830,26 @@ async function downloadBlob(blob, name) {
             }
         }
     }
+    // iPhone/iPad (sobre todo con la app instalada): el enlace de descarga no funciona; se usa el menú de compartir
+    // ("Guardar en Archivos", WhatsApp, Drive…). Si el toque ya expiró mientras se armaba el archivo, se pide otro toque.
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (ios && navigator.canShare && typeof File === 'function') {
+        const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+        if (navigator.canShare({ files: [file] })) {
+            try { await navigator.share({ files: [file], title: name }); return true; }
+            catch (e) {
+                if (e && e.name === 'AbortError') return false;
+                return await new Promise(res => {
+                    const m = openModal(`<h3 class="modal-title">Archivo listo</h3><p class="mute">${esc(name)}</p><div class="actions"><button class="btn btn-ghost" data-x>Cerrar</button><button class="btn btn-primary" data-sv>📤 Guardar o compartir</button></div>`);
+                    $('[data-x]', m).onclick = () => { closeModal(m); res(false); };
+                    $('[data-sv]', m).onclick = async () => { let ok = false; try { await navigator.share({ files: [file], title: name }); ok = true; } catch (e2) { } closeModal(m); res(ok); };
+                });
+            }
+        }
+    }
     const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);   // archivos grandes en celulares lentos: no soltar el enlace antes de que termine
     return true;
 }
 
@@ -2210,3 +2227,70 @@ const Foto = (() => {
     }
     return { open, canvas, jpeg, isHeic };
 })();
+
+// ----------------------------------------------------------------------------
+// DESCARGAS · varios archivos en un solo .zip
+// Android/Chrome bloquea en silencio las descargas seguidas (solo baja la primera): por eso "descargar todas" de
+// legalizaciones, facturas y cargas administrativas ahora arma un ZIP (sin comprimir; las fotos y PDF ya vienen comprimidos).
+// ----------------------------------------------------------------------------
+const Zip = (() => {
+    const T = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; T[n] = c >>> 0; }
+    const crc = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    async function build(files) {                                   // files: [{ name, blob }]
+        const enc = new TextEncoder(), parts = [], cen = []; let off = 0; const used = new Set();
+        const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF, dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+        for (const f of files) {
+            let name = String(f.name || 'archivo').replace(/[\\/:*?"<>|]+/g, '_'); const [b0, ext] = name.match(/^(.*?)(\.[^.]*)?$/).slice(1); for (let k = 2; used.has(name.toLowerCase()); k++) name = `${b0}_${k}${ext || ''}`; used.add(name.toLowerCase());
+            const data = new Uint8Array(await f.blob.arrayBuffer()), nm = enc.encode(name), c = crc(data);
+            const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+            parts.push(h.buffer, nm, data);
+            const z = new DataView(new ArrayBuffer(46)); z.setUint32(0, 0x02014b50, true); z.setUint16(4, 20, true); z.setUint16(6, 20, true); z.setUint16(8, 0x0800, true); z.setUint16(10, 0, true); z.setUint16(12, dt, true); z.setUint16(14, dd, true); z.setUint32(16, c, true); z.setUint32(20, data.length, true); z.setUint32(24, data.length, true); z.setUint16(28, nm.length, true); z.setUint32(42, off, true);
+            cen.push(z.buffer, nm); off += 30 + nm.length + data.length;
+        }
+        const cs = cen.reduce((a, x) => a + (x.byteLength || x.length), 0), e = new DataView(new ArrayBuffer(22));
+        e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+        return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
+    }
+    return { build };
+})();
+// Descarga varios documentos (fotos o PDF de la nube): uno solo se baja tal cual; varios, en un ZIP
+async function downloadDocs(docs, nameOf, zipName, btn) {
+    if (!docs.length) { toast('No hay archivos para descargar.', 'warn'); return false; }
+    if (btn) busy(btn, true);
+    try {
+        if (docs.length === 1) return await downloadBlob(await admBlob(docs[0]), nameOf(docs[0], 0));
+        const files = [], fallan = [];
+        for (let i = 0; i < docs.length; i++) {
+            if (btn) btn.textContent = `Preparando ${i + 1}/${docs.length}…`;
+            try { files.push({ name: nameOf(docs[i], i), blob: await admBlob(docs[i]) }); } catch (e) { fallan.push(docs[i]); }
+        }
+        if (!files.length) throw new Error('Ningún archivo terminó de subir a la nube todavía.');
+        const ok = await downloadBlob(await Zip.build(files), zipName.replace(/\.zip$/i, '') + '.zip');
+        if (fallan.length) toast(`${fallan.length} archivo(s) aún no terminan de subir a la nube y no van en el ZIP.`, 'warn', 6000);
+        return ok;
+    } catch (e) { toast(e.message || 'No se pudo descargar', 'error'); return false; }
+    finally { if (btn) busy(btn, false); }
+}
+
+// ----------------------------------------------------------------------------
+// MES ANTERIOR · Mi central y calculadora del asesor
+// Cuando cierra el mes, la data de zona pasa al mes nuevo y el asesor dejaba de ver sus IMEI sin activar y su
+// liquidación. Con el selector de mes se carga la data guardada del mes anterior (sin tocar la del mes en curso que usan
+// los demás módulos) y se calcula con el plan comisional de ese mes.
+// ----------------------------------------------------------------------------
+const prevYM = () => addDays(todayStr().slice(0, 7) + '-01', -1).slice(0, 7);
+const _monthDocs = {};
+async function monthSnap(zona, ym) {
+    const k = zona + '|' + ym;
+    if (!_monthDocs[k] || Date.now() - _monthDocs[k].t > 600000) { let d = null; try { d = (await ZoneData.loadMonth([zona], ym))[zona]; } catch (e) { d = null; } _monthDocs[k] = { d, t: Date.now() }; }
+    return _monthDocs[k].d;
+}
+// Corre fn (sincrónica) como si la data de la zona y el plan fueran los de ese mes; después deja todo como estaba
+function inMonth(zona, ym, doc, fn) {
+    if (!ym || ym === todayStr().slice(0, 7)) return fn();
+    State.zoneSnaps = State.zoneSnaps || {};
+    const had = Object.prototype.hasOwnProperty.call(State.zoneSnaps, zona), s0 = State.zoneSnaps[zona], v0 = State.viewMonth;
+    State.zoneSnaps[zona] = doc || { stores: {}, month: ym, corte: ym + '-' + pad2(daysInMonth(ym)) }; State.viewMonth = ym;
+    try { return fn(); } finally { if (had) State.zoneSnaps[zona] = s0; else delete State.zoneSnaps[zona]; State.viewMonth = v0; }
+}
+const monthPickHTML = (cur, id) => { const a = todayStr().slice(0, 7), b = prevYM(); return `<div class="chips mon-pick" id="${id}"><label class="chip"><input type="radio" name="${id}" value="${a}" ${cur === a ? 'checked' : ''}><span>${esc(mesLargo(a))} · en curso</span></label><label class="chip"><input type="radio" name="${id}" value="${b}" ${cur === b ? 'checked' : ''}><span>${esc(mesLargo(b))} · mes anterior</span></label></div>`; };

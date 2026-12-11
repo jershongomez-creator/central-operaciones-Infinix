@@ -348,6 +348,12 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - Foto del asesor: botones **Cámara** y **Galería** (antes solo abría la cámara frontal). Quitar una foto ya la quita también en la nube.
 - Pesos: evidencias del reporte ≤ 260 KB y miniaturas ≤ 150 KB (3 caben de sobra en el documento de 1 MB), foto del asesor ≤ 60 KB, cargas administrativas ≤ 850 KB. Si algo pasa de 1 MB, la app lo dice en vez de quedarse "guardado en el teléfono".
 
+## 5aa. v1.27.0 · mes anterior, descargas y limpieza de cargas
+- **Nada se borra solo**: las facturas de IMEI sin activar ya no se borran al mes siguiente ni cuando el IMEI sale activo; las legalizaciones y cargas administrativas tampoco. Quedan hasta que el Administrador las borre en **Gestión › Configuración › 🧹 Liberar espacio en la nube** (por mes: facturas IMEI, legalizaciones y/o cargas administrativas; primero cuenta, luego borra con confirmación).
+- **Descargas**: "descargar todas" (legalizaciones por tienda o por mes, facturas IMEI, cargas administrativas) baja un solo **ZIP** (`Zip.build`, `downloadDocs` en `opscore-core.js`); antes Android bloqueaba en silencio las descargas seguidas y solo bajaba la primera. En iPhone/iPad se abre el menú de compartir ("Guardar en Archivos"). El enlace temporal dura 60 s (antes 4 s, cortaba descargas grandes en celulares lentos).
+- **Reportes › IMEI sin activar**: sección "Otras facturas guardadas" con las facturas de meses anteriores (o fuera del rango), con ZIP por mes; se ve aunque todavía no haya data del mes nuevo.
+- **Mi central y calculadora · mes anterior**: selector de mes (en curso / mes anterior). Carga la data guardada de ese mes (`monthSnap`, `inMonth`) sin tocar la del mes en curso; el asesor ve sus IMEI sin activar de ese mes y sube su factura, y la calculadora liquida con el plan de ese mes (`viewYM`/`planMes`: noviembre con `PLANES_HIST.nov2026`).
+
 ## 6. Calculadora (tienda)
 
 El asesor elige su nombre. Su target por referencia sale del target de la tienda dividido entre los asesores y lo puede ajustar a mano; sus unidades llegan de la data de zona (o se escriben). Muestra apertura (KPI), lo ganado y el siguiente bono según el **plan comisional general**, que el Administrador configura en Gestión › Configuración › Plan comisional (valor por referencia y accesorio, apertura y bonos).

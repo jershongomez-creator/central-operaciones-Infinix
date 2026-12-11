@@ -177,7 +177,9 @@ registerModule('ventas', (() => {
             const p = e.target.closest('[data-pre]'); if (p) { F.preset = p.dataset.pre; if (F.preset !== 'rango') [F.desde, F.hasta] = presetRange(F.preset); paint(); return; }
             const t = e.target.closest('[data-tab2]'); if (t) { tab = t.dataset.tab2; paint(); return; }
             const fd = e.target.closest('[data-facdl]'); if (fd) { const d = (facs || []).find(f => f.id === fd.dataset.facdl); if (d) docDownload(d, docFileName(d, `factura_${slug(d.asesor || '')}_${d.imei}`)); return; }
-            if (e.target.id === 'rv-facall') { (async () => { const b = e.target; busy(b, true); const D = days(F.desde, F.hasta), I = imei(D), list = []; I.forEach(g => g.items.forEach(r => { const f = facOf(g.st, r); if (f) list.push(f); })); for (const d of list) { await docDownload(d, docFileName(d, `factura_${slug(d.asesor || '')}_${d.imei}`)); await new Promise(r => setTimeout(r, 450)); } busy(b, false); })(); }
+            const facName = d => docFileName(d, `factura_${slug(d.asesor || '')}_${d.imei}`);
+            if (e.target.id === 'rv-facall') { const D = days(F.desde, F.hasta), I = imei(D), list = []; I.forEach(g => g.items.forEach(r => { const f = facOf(g.st, r); if (f) list.push(f); })); downloadDocs(list, facName, `facturas_imei_${F.desde}_${F.hasta}`, e.target); return; }
+            const fz = e.target.closest('[data-faczip]'); if (fz) { const stIds = new Set(storesF().map(s => s.id)); downloadDocs((facs || []).filter(f => stIds.has(f.storeId) && (f.month || (f.f || '').slice(0, 7) || 'sin mes') === fz.dataset.faczip), facName, `facturas_imei_${fz.dataset.faczip}`, fz); return; }
         });
         ReportActions.bind(v, {
             title: 'Reporte de venta · Central de Operaciones',
@@ -209,7 +211,7 @@ registerModule('ventas', (() => {
         $('#rv-d').value = F.desde; $('#rv-h').value = F.hasta;
         const C = corteOf();
         $('#rv-src').innerHTML = C.fecha ? `Tu data: <b>${esc(C.file || 'data plana')}</b> · último registro <b>${esc(C.fecha)}${C.hora ? ' ' + esc(C.hora) : ''}</b>${C.owner ? ' · cargada por ' + esc(C.owner) : ''}` : 'Aún no hay data plana cargada: cárgala para ver la venta del día.';
-        if (!hasDr()) { $('#rv-status').innerHTML = ''; $('#rv-body').innerHTML = '<p class="empty">Esta data no trae la venta por día y hora de carga. Vuelve a cargar la data plana (Shop Sales Query) desde aquí o desde el Análisis de zona.</p>'; return; }
+        if (!hasDr()) { $('#rv-status').innerHTML = ''; if (tab === 'imei' && !facs) loadFacs(); $('#rv-body').innerHTML = '<p class="empty">Esta data no trae la venta por día y hora de carga. Vuelve a cargar la data plana (Shop Sales Query) desde aquí o desde el Análisis de zona.</p>' + (tab === 'imei' ? otrasFacs(new Set()) : ''); return; }
         advCache = {};
         const S = status(F.hasta);
         $('#rv-status').innerHTML = (C.fecha && F.hasta > C.fecha ? `<div class="ds-nomalla">⚠️ Tu data llega hasta el <b>${esc(C.fecha)}${C.hora ? ' ' + esc(C.hora) : ''}</b>: lo de ${F.hasta === todayStr() ? 'hoy' : 'después'} aún no está cargado. Carga la data plana del momento para ver el corte real.</div>` : '') + statusHTML(S);
@@ -333,9 +335,20 @@ registerModule('ventas', (() => {
         const n = sum(L.map(g => g.items.length)), con = sum(L.map(g => g.items.filter(r => facOf(g.st, r)).length));
         return `<div class="row between wrap"><h3 class="h3">📵 IMEI sin activar · ${esc(rangoTxt())}</h3><b>${n} IMEI · ${L.length} asesores</b></div>
             <div class="row wrap" style="gap:6px;margin:6px 0"><i class="pill ok">📎 ${con} con factura</i><i class="pill ${n - con ? 'warn' : 'ok'}">${n - con} sin factura</i>${con ? `<button class="btn btn-primary sm" id="rv-facall">⬇️ Descargar las ${con} facturas</button>` : ''}${facs ? '' : '<small class="mute">Buscando facturas…</small>'}</div>
-            <p class="hint">Ventas cargadas con el IMEI sin activar. El asesor sube la factura desde su Mi central; aquí la descargas. Cuando una data nueva trae el IMEI activo, sale de la lista y la factura se borra sola de la nube. Para ver todo el mes elige el rango <b>Mes</b>.</p>
+            <p class="hint">Ventas cargadas con el IMEI sin activar. El asesor sube la factura desde su Mi central; aquí la descargas (varias bajan en un ZIP). Las facturas quedan en la nube, también las de meses anteriores, hasta que el Administrador las borre. Para ver todo el mes elige el rango <b>Mes</b>.</p>
             ${L.map(g => `<div class="rv-imei"><div class="row between"><span>${advRow({ st: g.st, nombre: g.nombre }, '')}</span><b>${g.items.length}</b></div>
-                <table class="tbl compact"><tbody>${g.items.map(r => { const F = facOf(g.st, r); return `<tr><td class="l"><code>${esc(r.imei || '—')}</code></td><td class="l">${esc(r.ref || '')}</td><td>${esc((r.f || '').slice(5))}${r.h ? ' ' + esc(r.h) : ''}</td><td>${F ? `<button class="btn btn-ghost sm" data-facdl="${esc(F.id)}">📎 Factura ⬇️</button>` : '<small class="r">sin factura</small>'}</td></tr>`; }).join('')}</tbody></table></div>`).join('') || '<p class="empty">Sin IMEI inactivos en el rango.</p>'}`;
+                <table class="tbl compact"><tbody>${g.items.map(r => { const F = facOf(g.st, r); return `<tr><td class="l"><code>${esc(r.imei || '—')}</code></td><td class="l">${esc(r.ref || '')}</td><td>${esc((r.f || '').slice(5))}${r.h ? ' ' + esc(r.h) : ''}</td><td>${F ? `<button class="btn btn-ghost sm" data-facdl="${esc(F.id)}">📎 Factura ⬇️</button>` : '<small class="r">sin factura</small>'}</td></tr>`; }).join('')}</tbody></table></div>`).join('') || '<p class="empty">Sin IMEI inactivos en el rango.</p>'}
+            ${otrasFacs(new Set(L.flatMap(g => g.items.map(r => (facOf(g.st, r) || {}).id)).filter(Boolean)))}`;
+    }
+    // Facturas subidas para IMEI de otros meses (ej. noviembre, ya con la data de diciembre): siguen para descargar
+    function otrasFacs(shown) {
+        const stIds = new Set(storesF().map(s => s.id));
+        const O = (facs || []).filter(f => stIds.has(f.storeId) && !shown.has(f.id)).map(f => ({ ...f, month: f.month || (f.f || '').slice(0, 7) || 'sin mes' }));
+        if (!O.length) return '';
+        const meses = [...new Set(O.map(f => f.month))].sort().reverse();
+        return `<details class="card acc" style="margin-top:12px"><summary><b>🗂️ Otras facturas guardadas</b> <small class="mute">${O.length} · meses anteriores o fuera del rango elegido</small></summary>
+            ${meses.map(m => { const L = O.filter(f => f.month === m); return `<div class="row between wrap" style="margin-top:8px"><b>${esc(/^\d{4}-\d{2}$/.test(m) ? mesLargo(m) : 'Sin mes')}</b><button class="btn btn-primary sm" data-faczip="${esc(m)}">⬇️ ZIP de las ${L.length}</button></div>
+                <table class="tbl compact"><tbody>${L.sort((a, b) => String(a.tienda + a.asesor).localeCompare(String(b.tienda + b.asesor))).map(F => `<tr><td class="l">${esc(F.tienda || '')}</td><td class="l">${esc(F.asesor || '')}</td><td class="l"><code>${esc(F.imei || '')}</code></td><td class="l">${esc(F.ref || '')}</td><td>${esc((F.f || '').slice(5))}</td><td><button class="btn btn-ghost sm" data-facdl="${esc(F.id)}">⬇️</button></td></tr>`).join('')}</tbody></table>`; }).join('')}</details>`;
     }
     function reportData() {
         const D = days(F.desde, F.hasta), S = status(F.hasta), R = cero(D), I = imei(D), RF = refsData(D);

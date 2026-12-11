@@ -382,7 +382,19 @@ registerModule('admin', (() => {
             </div>
             <div class="row end" style="margin-top:12px"><button class="btn btn-primary" data-a="cfg-com">Guardar plan comisional</button></div>
         </section>
-        ${isAdmin() ? `<section class="card">
+        ${isAdmin() ? `<section class="card" id="purge-box">
+            <h3 class="h3">🧹 Liberar espacio en la nube</h3>
+            <p class="mute">Las facturas de IMEI sin activar, las legalizaciones de obsequios y las cargas administrativas (actas, samples, mesa, visibilidad, planillas) quedan guardadas hasta que tú las borres, para que supervisores y asesores las descarguen. Cuando ya estén descargadas, bórralas aquí por mes para alivianar Firebase. Lo de las tiendas (resúmenes y cumplimiento) no se borra.</p>
+            <div class="row wrap" style="gap:8px;align-items:flex-end">
+                <label><span class="lbl">Mes</span><select class="input" id="pg-ym">${Array.from({ length: 12 }, (_, i) => { const d = parseD(todayStr().slice(0, 7) + '-01'); d.setMonth(d.getMonth() - i - 1); return dstr(d).slice(0, 7); }).map(m => `<option value="${m}">${esc(mesLargo(m))}</option>`).join('')}</select></label>
+                <label class="chip"><input type="checkbox" class="pg-k" value="imeiFac" checked><span>📵 Facturas IMEI</span></label>
+                <label class="chip"><input type="checkbox" class="pg-k" value="legal" checked><span>🎁 Legalizaciones</span></label>
+                <label class="chip"><input type="checkbox" class="pg-k" value="adm" checked><span>📋 Cargas administrativas</span></label>
+                <button class="btn btn-ghost" data-a="purge-count">🔎 Ver cuántos hay</button>
+            </div>
+            <div id="pg-out"></div>
+        </section>
+        <section class="card">
             <h3 class="h3">Datos de demostración</h3>
             <p class="mute">${State.demo && State.demo.loaded ? `Cargados el ${State.demo.at ? dstr(new Date(State.demo.at)) : ''}: todas las tiendas del país configuradas con sus asesores reales, targets e inventario; data de zona del mes; cierres diarios, planes y visitas de prueba en ${DEMO_CLOSURE_ZONES.join(', ')} (usuarios "Demo", contraseña <b>${DEMO_PASSWORD}</b>).` : 'No hay datos de demostración cargados.'}
             Restaurar de cero borra todo lo de prueba y deja las tiendas sin configurar; lo que hayas registrado de verdad se conserva.</p>
@@ -530,6 +542,32 @@ registerModule('admin', (() => {
             if (!await confirmBox('Se cargarán tiendas configuradas, cierres, planes y visitas de prueba del mes. ¿Continuar?', 'Cargar')) return;
             busy(b, true); const r = await Demo.load({}); busy(b, false);
             toast(`Datos de demostración cargados (${r.count} registros)`, 'ok'); return paint();
+        }
+        if (a === 'purge-count' || a === 'purge-go') {
+            if (!isAdmin()) return;
+            const ym = $('#pg-ym').value, kinds = $$('.pg-k:checked').map(i => i.value), out = $('#pg-out');
+            if (!kinds.length) return toast('Elige qué borrar.', 'warn');
+            const fld = { imeiFac: 'month', legal: 'ym', adm: 'ym' }, lbl = { imeiFac: 'facturas IMEI', legal: 'legalizaciones', adm: 'cargas administrativas' };
+            busy(b, true);
+            try {
+                const found = {};
+                for (const k of kinds) found[k] = await Data.listRaw(COL.zoneReports, [['kind', '==', k], [fld[k], '==', ym]]).catch(() => []);
+                const n = sum(kinds.map(k => found[k].length));
+                if (a === 'purge-count') {
+                    out.innerHTML = `<p style="margin-top:10px">${kinds.map(k => `<b>${found[k].length}</b> ${lbl[k]}`).join(' · ')} de <b>${esc(mesLargo(ym))}</b>.</p>
+                        ${n ? `<div class="row end"><button class="btn btn-danger" data-a="purge-go">🗑️ Borrar los ${n} archivos de ${esc(mesLargo(ym))}</button></div><p class="hint">Antes de borrar, confirma que los supervisores ya descargaron lo que necesitan. No se puede deshacer.</p>` : '<p class="hint">No hay nada que borrar de ese mes.</p>'}`;
+                    return;
+                }
+                if (!n || !await confirmBox(`¿Borrar ${n} archivos de ${mesLargo(ym)} (${kinds.map(k => `${found[k].length} ${lbl[k]}`).join(', ')})? Ya no se podrán descargar. No se puede deshacer.`, 'Borrar')) return;
+                let i = 0, fail = 0;
+                for (const k of kinds) for (const d of found[k]) {
+                    i++; b.textContent = `Borrando ${i}/${n}…`;
+                    try { await Data.delRaw(COL.zoneReports, d.id); for (let j = 0; j < int(d.parts); j++) await Data.delRaw(COL.zoneReports, `${d.id}_c${j}`); } catch (e) { fail++; }
+                }
+                out.innerHTML = `<p class="ok-msg" style="margin-top:10px">✅ Se borraron ${n - fail} archivo(s) de ${esc(mesLargo(ym))}${fail ? ` · ${fail} no se pudieron borrar (revisa la conexión y repite)` : ''}.</p>`;
+                toast(`Espacio liberado: ${n - fail} archivo(s) de ${mesLargo(ym)}`, 'ok');
+            } finally { if (b.isConnected) busy(b, false); }
+            return;
         }
         if (a === 'demo-clear') {
             if (!await confirmBox('Se borrarán los cierres, planes, visitas y usuarios de prueba, y las tiendas de prueba quedarán sin configurar. ¿Restaurar de cero?', 'Restaurar')) return;

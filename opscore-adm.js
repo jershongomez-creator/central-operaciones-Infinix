@@ -295,12 +295,9 @@ async function openAdmFicha(stId, ym) {
     body.addEventListener('click', async e => {
         const v = e.target.closest('[data-view]'); if (v) { const d = docs.find(x => x.id === v.dataset.view); if (d) admViewPhoto(d); return; }
         const one = e.target.closest('[data-dlone]'); if (one) { const d = docs.find(x => x.id === one.dataset.dlone); if (d) { busy(one, true); await admDownload(d); busy(one, false); } return; }
-        const tp = e.target.closest('[data-dltipo]'); if (tp) { busy(tp, true); for (const d of docs.filter(x => x.tipo === tp.dataset.dltipo)) { await admDownload(d); await new Promise(r => setTimeout(r, 450)); } busy(tp, false); return; }
-        const all = e.target.closest('[data-all]'); if (all) {
-            busy(all, true);
-            for (const d of docs) { await admDownload(d); await new Promise(r => setTimeout(r, 450)); }
-            busy(all, false); toast(`${docs.length} archivos descargados`, 'ok');
-        }
+        const nm = d => admFileName(storeById(d.storeId) || { tienda: d.tienda }, d);
+        const tp = e.target.closest('[data-dltipo]'); if (tp) { const L = docs.filter(x => x.tipo === tp.dataset.dltipo); await downloadDocs(L, nm, `${slug(L[0] ? L[0].tienda : 'tienda')}_${tp.dataset.dltipo}_${L[0] ? L[0].ym : ''}`, tp); return; }
+        const all = e.target.closest('[data-all]'); if (all) { if (await downloadDocs(docs, nm, `${slug(docs[0] ? docs[0].tienda : 'tienda')}_cargas_${docs[0] ? docs[0].ym : ''}`, all)) toast(`${docs.length} archivos listos`, 'ok'); }
     });
     ReportActions.bind($('#af-act', m), {
         title: 'Ficha administrativa del PDV',
@@ -348,7 +345,7 @@ function paintAdmZone(box, stores, label) {
     $$('[data-adm]', box).forEach(b => b.onclick = () => openAdmFicha(b.dataset.adm, ym));
     $$('[data-admdl]', box).forEach(b => b.onclick = async () => {
         const [id, k] = b.dataset.admdl.split('|'); busy(b, true);
-        try { const L = (await admLoad(id, ym)).filter(d => d.tipo === k); if (!L.length) toast('Aún no hay archivos de ese tipo en la nube.', 'warn'); for (const d of L) { await admDownload(d); await new Promise(r => setTimeout(r, 450)); } }
+        try { const L = (await admLoad(id, ym)).filter(d => d.tipo === k); busy(b, false); if (!L.length) toast('Aún no hay archivos de ese tipo en la nube.', 'warn'); else await downloadDocs(L, d => admFileName(storeById(d.storeId) || { tienda: d.tienda }, d), `${slug(L[0].tienda)}_${k}_${ym}`, b); }
         finally { busy(b, false); }
     });
 }

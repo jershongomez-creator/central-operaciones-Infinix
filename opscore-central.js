@@ -59,28 +59,32 @@ function openAdvisorPhotos(storeId, onDone) {
 
 // ---- Pantalla ----------------------------------------------------------------
 registerModule('central', (() => {
-    let sel = 'tienda', closures = [], openP = {}, facs = [], upBusy = false;
+    let sel = 'tienda', closures = [], openP = {}, facs = [], upBusy = false, ym = '', ymDoc = null;
+    const enMes = fn => { const s = st(); return s ? inMonth(s.zona, ym, ymDoc, fn) : fn(); };
     const st = () => currentStore();
 
     async function render(view) {
         const s = st(); if (!s) { view.innerHTML = '<div class="card">Sesión de tienda no válida.</div>'; return; }
         view.innerHTML = '<div class="card empty">Cargando tu central…</div>';
-        const month = todayStr().slice(0, 7);
+        const month = todayStr().slice(0, 7); if (ym !== prevYM()) { ym = month; ymDoc = null; }
         try { await ZoneData.load(s.zona, month); } catch (e) { }
+        if (ym !== month) { ymDoc = await monthSnap(s.zona, ym); try { closures = await fetchStoreClosures(s.id, ym + '-' + pad2(daysInMonth(ym))); } catch (e) { closures = []; } }
         if (typeof Evals !== 'undefined') await Evals.ensureLoaded([s.zona]);
-        try { closures = await fetchStoreClosures(s.id, todayStr()); } catch (e) { closures = []; }
+        if (ym === month) { try { closures = await fetchStoreClosures(s.id, todayStr()); } catch (e) { closures = []; } }
         try { facs = await ImeiFac.cleanup(await ImeiFac.byStore(s.id)); } catch (e) { facs = []; }
         view.innerHTML = `<section class="card ct-head">
             <div class="row between wrap" style="gap:8px"><div class="row">${storeLogo(s)}<div><h2 class="h2">Mi central</h2><p class="mute">${esc(s.tienda)} · cómo va el mes, semana a semana y en equipo</p></div></div>
                 <button class="btn btn-ghost sm" id="ct-photos">📸 Fotos del equipo</button></div>
+            ${monthPickHTML(ym, 'ct-mes')}
             <div class="ct-pick" id="ct-pick"></div></section>
             <div id="ct-body"></div>`;
         $('#ct-photos').onclick = () => openAdvisorPhotos(s.id, () => paint());
+        $('#ct-mes').addEventListener('change', e => { if (e.target.name === 'ct-mes') { ym = e.target.value; render(view); } });
         $('#ct-pick').addEventListener('click', e => { const b = e.target.closest('[data-ct]'); if (b) { sel = b.dataset.ct; paint(); } });
         $('#ct-body').addEventListener('change', async e => {
             const inp = e.target.closest('[data-facup]'); if (!inp || !inp.files || !inp.files[0] || upBusy) return;
             if (!canWrite()) return;
-            const D = Advisor.forStore(s).find(x => x.id === sel), Z = ZoneData.forStore(s.id) || {}, r = (Z.inact || []).find(x => String(x.imei) === inp.dataset.facup);
+            const r = enMes(() => ((ZoneData.forStore(s.id) || {}).inact || []).find(x => String(x.imei) === inp.dataset.facup));
             if (!r) return; upBusy = true; const lab = inp.closest('label'); if (lab) lab.classList.add('loading');
             try { const d = await ImeiFac.upload(s, r, inp.files[0]); facs = facs.filter(f => f.id !== d.id).concat(d); toast('Factura cargada ✔ Tu supervisor ya la puede descargar.', 'ok'); }
             catch (err) { toast(err.message || 'No se pudo cargar la factura', 'error'); }
@@ -105,13 +109,14 @@ registerModule('central', (() => {
     const varPct = (a, b) => b > 0 ? (a - b) / b : (a > 0 ? 1 : null);
     const varHTML = v => v == null ? '<i class="ct-var">—</i>' : `<i class="ct-var ${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(v * 100))}%</i>`;
 
-    function paint() {
+    function paint() { return enMes(paint0); }
+    function paint0() {
         const s = st(); if (!s || !$('#ct-body')) return;
         Charts.destroyAll('view');
         const D = Advisor.forStore(s), Z = ZoneData.forStore(s.id);
         $('#ct-pick').innerHTML = `<button class="ct-chip ${sel === 'tienda' ? 'on' : ''}" data-ct="tienda">${storeLogo(s, 'xs')}<span>Tienda</span></button>` +
             D.map(d => `<button class="ct-chip ${sel === d.id ? 'on' : ''}" data-ct="${esc(d.id)}">${advisorAvatar(s.id, d.nombre, 30)}<span>${esc(d.nombre.split(' ')[0])}</span></button>`).join('');
-        if (!Z) { $('#ct-body').innerHTML = '<section class="card empty">Aún no hay data de venta cargada para tu zona este mes. Tu supervisor o formador la carga en Análisis de zona.</section>'; return; }
+        if (!Z) { $('#ct-body').innerHTML = `<section class="card empty">${ym && ym !== todayStr().slice(0, 7) ? `No hay data de venta guardada de ${esc(mesLargo(ym))} para tu zona.` : 'Aún no hay data de venta cargada para tu zona este mes. Tu supervisor o formador la carga en Análisis de zona.'}</section>`; return; }
         const corte = Z.corte || todayStr(), month = corte.slice(0, 7), day = parseD(corte).getDate(), dim = daysInMonth(month);
         const W = weeksOf(month).filter(w => w.from <= day);
         const curW = 'W' + isoWeek(corte);
@@ -210,7 +215,7 @@ registerModule('central', (() => {
         const body = L.length ? `<div class="row wrap" style="gap:6px;margin-bottom:8px"><i class="pill ok">📎 ${con} con factura</i><i class="pill ${L.length - con ? 'warn' : 'ok'}">${L.length - con} sin factura</i></div>
             <div class="imf-list">${L.map(r => { const F = fac(r); return `<div class="imf ${F ? 'ok' : ''}"><div class="imf-t"><b>${esc(r.ref || '')}</b><small>${esc((r.f || '').slice(8))}/${esc((r.f || '').slice(5, 7))}${r.h ? ' · ' + esc(r.h) : ''}</small><span><code>${esc(r.imei || '—')}</code> ${r.imei ? `<button class="icon-btn sm" data-cpy="${esc(r.imei)}" title="Copiar IMEI">📋</button>` : ''}</span></div>
                 <div class="imf-a">${F ? `<i class="pill ok">📎 Factura cargada</i><button class="btn btn-ghost sm" data-facv="${esc(F.id)}">Ver</button><button class="icon-btn sm" data-facx="${esc(F.id)}" title="Quitar factura">✕</button>` : r.imei ? `<span class="adm-ups"><label class="btn btn-primary sm adm-up">📷 Factura<input type="file" accept="image/*" capture="environment" data-facup="${esc(r.imei)}" hidden></label><label class="btn btn-ghost sm adm-up">📄 PDF o galería<input type="file" accept="application/pdf,image/*" data-facup="${esc(r.imei)}" hidden></label></span>` : ''}</div></div>`; }).join('')}</div>
-            <p class="hint">Ventas cargadas en DCR con el equipo aún sin activar. Pide al cliente que lo encienda con su SIM o sube la factura como soporte para no perder la venta: tu supervisor la ve y la descarga. Cuando una data nueva trae el IMEI activo, sale de la lista y la factura se borra sola. Se actualiza con cada data que cargan tus líderes${Z.corte ? ` (corte ${esc(Z.corte.slice(8))}/${esc(Z.corte.slice(5, 7))})` : ''}.</p>`
+            <p class="hint">Ventas cargadas en DCR con el equipo aún sin activar. Pide al cliente que lo encienda con su SIM o sube la factura como soporte para no perder la venta: tu supervisor la ve y la descarga. Cuando una data nueva trae el IMEI activo, sale de la lista. La factura queda guardada (también la del mes anterior, que ves eligiendo el mes arriba) hasta que el Administrador limpie las de meses pasados. Se actualiza con cada data que cargan tus líderes${Z.corte ? ` (corte ${esc(Z.corte.slice(8))}/${esc(Z.corte.slice(5, 7))})` : ''}.</p>`
             : '<p class="empty">✅ No tienes IMEI sin activar en la última data de la zona.</p>';
         return panel('imei', `📵 Mis IMEI sin activar <small class="mute">${L.length ? L.length + ' pendiente(s)' : 'ninguno'}</small>`, body, L.length > 0);
     }
