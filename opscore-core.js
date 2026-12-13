@@ -550,7 +550,8 @@ const advCfg = st => (st && Array.isArray(st.asesores) && (st.asesores.length ||
 // ---------- Asesores activos y retirados ---------------------------------------------
 // Un asesor que renuncia puede seguir apareciendo en la data. Se marca como retirado en la tienda: sale de
 // rankings, HC, calculadora y evaluaciones, pero sus unidades siguen sumando a la venta de la tienda y la zona.
-const advNameKey = n => slug(n).split('_').filter(Boolean).sort().join('_');
+const _ankC = new Map();
+const advNameKey = n => { const k = String(n == null ? '' : n); let v = _ankC.get(k); if (v === undefined) { v = slug(k).split('_').filter(Boolean).sort().join('_'); if (_ankC.size > 5000) _ankC.clear(); _ankC.set(k, v); } return v; };
 // Solo números de cédula: un código con letras (ej. el código DCR "CO2026446") no es cédula y no se usa para cruzar
 const advDigits = c => { const t = String(c || '').trim(); return /[a-z]/i.test(t.replace(/^(C\.?\s*C|C\.?\s*E|T\.?\s*I|P\.?\s*P\.?\s*T)\.?\s*[:#.-]?\s*(?=\d)/i, '')) ? '' : t.replace(/\D/g, ''); };
 // Dos registros son la misma persona si comparten cédula o si su nombre (o algún alias con el que se unieron) coincide sin importar el orden
@@ -613,15 +614,42 @@ function storeAdvisors(st) {
     out.forEach(a => {
         if (st.metasAsesor && !listed(st, a)) { const home = State.stores.find(s => s.id !== st.id && s.zona === st.zona && listed(s, a)); if (home) { a.home = home.id; a.homeTienda = home.tienda; } }
     });
+    // Lo que el asesor vendió en OTRAS tiendas de la zona (cargado en la tienda donde estuvo antes, apoyo, traslado) también es suyo:
+    // se suma a su panel (Mi central, calculadora, rankings). La venta de la tienda donde se cargó no cambia.
     const ZS = State.zoneSnaps && State.zoneSnaps[st.zona];
-    if (st.metasAsesor && ZS && ZS.stores) out.filter(a => !a.home && listed(st, a)).forEach(a => {
+    const assignedIn = (o, a) => advCfg(o).some(n => a.alias.some(al => sameAdvisor({ nombre: n, cedula: (o.cedulas || {})[n] }, { nombre: al, cedula: a.cedula })));
+    if (ZS && ZS.stores) out.filter(a => !a.home && (a.asignado || listed(st, a))).forEach(a => {
         Object.entries(ZS.stores).forEach(([sid, S]) => {
-            if (sid === st.id) return; const other = storeById(sid); if (!other || listed(other, a)) return;
+            if (sid === st.id) return; const other = storeById(sid); if (!other || listed(other, a) || assignedIn(other, a)) return;
             Object.values(S.asesores || {}).forEach(x => { if (a.alias.some(n => sameAdvisor({ nombre: n, cedula: a.cedula }, { nombre: x.nombre, cedula: x.cedula }))) { addV(a, x); (a.otras = a.otras || []).push({ tienda: other.tienda, total: x.total || 0 }); } });
         });
     });
+    // Vigencia del mes en curso: si la tienda tiene la malla de este mes, quien está asignado solo sigue visible si aparece en esa malla
+    // como vigente, si vendió este mes (DCR) o si un líder lo agregó este mes. Así una lista vieja (semilla, restauración o una
+    // escritura atrasada de otro equipo) no devuelve a quien ya salió de la compañía. Sin malla de la tienda, no se filtra.
+    if (viewYM() === todayStr().slice(0, 7)) {
+        const V = mallaVigentes(st);
+        if (V) return out.filter(a => { if (!a.asignado || !a.activo) return true; const vende = (a.total || 0) > 0 || Object.keys(a.dr || {}).length > 0; return vende || V(a) || altaMes(st, a); });
+    }
     return out;
 }
+// Malla de la tienda para el mes en curso: devuelve una función (asesor → ¿vigente?) o null si la tienda no tiene malla de este mes.
+// Un promotor cuya fila quedó en VACANTE o RETIRADO hasta hoy ya no cuenta (malla.fuera).
+function mallaVigentes(st) {
+    const M = typeof DayStatus !== 'undefined' ? DayStatus.mallaOf(st) : null; if (!M) return null;
+    const mes = todayStr().slice(0, 7);
+    if (st.__mvRaw !== st.malla.data || st.__mvMes !== mes) {
+        st.__mvRaw = st.malla.data; st.__mvMes = mes;
+        let C = {}, F = []; try { C = JSON.parse(st.malla.ced || '{}'); } catch (e) { } try { F = JSON.parse(st.malla.fuera || '[]'); } catch (e) { }
+        const names = Object.keys(M).filter(n => Object.keys(M[n] || {}).some(d => d.slice(0, 7) === mes));
+        st.__mv = names.length ? names.filter(n => !F.includes(n)).map(n => ({ nombre: n, cedula: C[n] || '' })) : null;
+    }
+    const L = st.__mv; if (!L) return null;
+    return a => L.some(p => a.alias.some(al => sameAdvisor({ nombre: p.nombre, cedula: p.cedula }, { nombre: al, cedula: a.cedula }) || nameSubset(p.nombre, al) || nameClose(p.nombre, al)));
+}
+// Altas hechas a mano por un líder en el mes (agregar, asignar, reactivar): cuentan como vigentes aunque aún no estén en la malla ni vendan
+const altaMes = (st, a) => (st.altas || []).some(x => x.mes === todayStr().slice(0, 7) && a.alias.some(n => sameAdvisor({ nombre: x.nombre }, { nombre: n })));
+const altasUpd = (st, nombres) => { const mes = todayStr().slice(0, 7), L = (st.altas || []).filter(x => x.mes === mes); nombres.forEach(n => { if (!L.some(x => sameAdvisor({ nombre: x.nombre }, { nombre: n }))) L.push({ nombre: n, mes, at: Date.now() }); }); return L; };
 const activeAdvisors = st => storeAdvisors(st).filter(a => a.activo && !a.home && a.asignado);
 // Asesores que reportan en la tienda (cierre, parcial): los asignados y activos, también cuando la tienda nunca se configuró
 // y la lista viene de la data base (antes el cierre solo miraba la lista configurada y pedía "asignar un asesor").
@@ -634,9 +662,9 @@ const storeAdvNames = st => st ? storeAdvisors(st).filter(a => a.activo && a.asi
 const advLike = (a, p) => a.alias.some(n => { const ca = advDigits(a.cedula), cp = advDigits(p.cedula); if (ca.length >= 5 && cp.length >= 5) return ca === cp || sameAdvisor({ nombre: n, cedula: ca }, p) || nameClose(n, p.nombre); return sameAdvisor({ nombre: n }, { nombre: p.nombre }) || nameSubset(n, p.nombre) || nameClose(n, p.nombre); });
 const advBase = st => advCfg(st).slice();
 function advSyncOps(items, opts = {}) {
-    // items: [{ st, nombre, cedula, src: 'malla'|'dcr' }]; opts.mallaCover: Map storeId -> [nombres en la malla de esa tienda]
-    const by = (State.session && State.session.nombre) || '', at = Date.now(), upd = {}, log = { nuevos: [], reingresos: [], movidos: [], salen: [], renombrados: [] };
-    const U = st => (upd[st.id] = upd[st.id] || { st, asesores: advBase(st), cedulas: { ...(st.cedulas || {}) }, bajas: (st.bajas || []).slice(), reactivados: (st.reactivados || []).slice(), eliminados: (st.eliminados || []).slice(), metasAsesor: { ...(st.metasAsesor || {}) }, retenida: metaRetenidaList(st).slice(), ch: false });
+    // items: [{ st, nombre, cedula, src: 'malla'|'dcr' }]; opts.mallaCover: Map storeId -> [promotores vigentes en la malla de esa tienda] (solo las tiendas que trae el archivo); opts.sinCruzar: personas de filas sin tienda reconocida
+    const by = (State.session && State.session.nombre) || '', at = Date.now(), upd = {}, log = { nuevos: [], reingresos: [], movidos: [], salen: [], renombrados: [], tiendasFuera: [], protegidos: [] };
+    const U = st => (upd[st.id] = upd[st.id] || { st, asesores: advBase(st), cedulas: { ...(st.cedulas || {}) }, bajas: (st.bajas || []).slice(), reactivados: (st.reactivados || []).slice(), eliminados: (st.eliminados || []).slice(), metasAsesor: { ...(st.metasAsesor || {}) }, ch: false });
     const assignedIn = (st, p) => { const u = upd[st.id]; return (u ? u.asesores : advBase(st)).some(n => advLike({ alias: [n], cedula: (st.cedulas || {})[n] }, p)); };
     items.forEach(p => {
         const st = p.st; if (!st || isPseudoAdvisor(p.nombre)) return;
@@ -662,28 +690,45 @@ function advSyncOps(items, opts = {}) {
             const w = U(o); w.asesores = w.asesores.filter(n => !advLike({ alias: [n], cedula: (o.cedulas || {})[n] }, p)); w.ch = true; log.movidos.push(`${p.nombre} (${o.tienda} → ${st.tienda})`);
         });
     });
-    // Malla = lista oficial de las zonas que trae el archivo: en sus tiendas solo quedan los promotores de la malla.
-    // Quien está asignado en una tienda de esas zonas y la malla lo pone en otra tienda, sale de esta (traslado).
-    // Quien no aparece en ninguna tienda de la malla ya no está en la compañía: se elimina (deja de verse en toda la app;
-    // lo que vendió sigue sumando). Si vendió este mes, se le guardan 60 uds en el target de la tienda (opts.retener).
-    if (opts.zonasMalla && opts.zonasMalla.size) {
-        const mal = items.filter(p => p.src === 'malla' && p.st);
-        State.stores.filter(o => opts.zonasMalla.has(o.zona) && !o.deleted && (typeof inScope !== 'function' || inScope(o.zona))).forEach(o => {
+    // Malla = lista oficial de las TIENDAS que trae el archivo (de las zonas del archivo): ahí solo quedan sus promotores vigentes.
+    // Lo que el archivo no trae no se toca: otras zonas, tiendas que no vienen y filas cuya tienda no se pudo cruzar.
+    // Quien está asignado en una tienda del archivo y la malla lo pone en otra tienda, sale de esta (traslado).
+    // Quien no aparece en ninguna tienda del archivo, ni está asignado en una zona que no vino, ya no está en la compañía:
+    // se elimina (deja de verse en toda la app; lo que vendió sigue sumando). El target de la tienda no cambia.
+    if (opts.zonasMalla && opts.zonasMalla.size && opts.mallaCover) {
+        const mal = items.filter(p => p.src === 'malla' && p.st), sinCruzar = opts.sinCruzar || [];
+        const fuera = State.stores.filter(o => opts.zonasMalla.has(o.zona) && !o.deleted && !opts.mallaCover.has(o.id) && (typeof inScope !== 'function' || inScope(o.zona)));
+        fuera.forEach(o => log.tiendasFuera.push(o.tienda));
+        // Tienda de la zona que NO viene en el archivo: no se toca, salvo quien el archivo ya ubica vigente en OTRA tienda y esta no lo lista en su malla (traslado)
+        fuera.forEach(o => {
+            const base = upd[o.id] ? upd[o.id].asesores.slice() : advBase(o), vig = mallaVigentes(o);
+            base.forEach(n => {
+                const ced = ((upd[o.id] || {}).cedulas || o.cedulas || {})[n], me = { alias: [n], cedula: ced }, hits = mal.filter(p => advLike(me, p) && p.st.id !== o.id);
+                if (!hits.length || sinCruzar.some(p => advLike(me, p))) return;
+                if (vig && vig({ alias: [n], cedula: ced })) return;                       // su malla de esta tienda lo sigue listando: trabaja en las dos
+                const w = U(o); w.asesores = w.asesores.filter(x => x !== n); if (w.metasAsesor[n] != null) delete w.metasAsesor[n]; w.ch = true;
+                log.movidos.push(`${n} (${o.tienda} → ${hits[0].st.tienda})`);
+            });
+        });
+        State.stores.filter(o => opts.zonasMalla.has(o.zona) && !o.deleted && opts.mallaCover.has(o.id) && (typeof inScope !== 'function' || inScope(o.zona))).forEach(o => {
             const base = upd[o.id] ? upd[o.id].asesores.slice() : advBase(o);
             base.forEach(n => {
-                const ced = ((upd[o.id] || {}).cedulas || o.cedulas || {})[n], hits = mal.filter(p => advLike({ alias: [n], cedula: ced }, p));
+                const ced = ((upd[o.id] || {}).cedulas || o.cedulas || {})[n], me = { alias: [n], cedula: ced }, hits = mal.filter(p => advLike(me, p));
                 if (hits.some(p => p.st.id === o.id)) return;
+                if (sinCruzar.some(p => advLike(me, p))) { log.protegidos.push(`${n} (${o.tienda})`); return; }          // aparece en una fila cuya tienda no se reconoció: no se toca
                 const w = U(o); w.asesores = w.asesores.filter(x => x !== n); if (w.metasAsesor[n] != null) delete w.metasAsesor[n]; w.ch = true;
                 if (hits.length) { log.movidos.push(`${n} (${o.tienda} → ${hits[0].st.tienda})`); return; }
+                // Asignado en una tienda de una zona que no vino en el archivo: es un traslado de zona, no una salida de la compañía
+                const otra = State.stores.find(x => x.id !== o.id && !x.deleted && !opts.zonasMalla.has(x.zona) && advCfg(x).some(m => advLike({ alias: [m], cedula: (x.cedulas || {})[m] }, { nombre: n, cedula: ced })));
+                if (otra) { log.movidos.push(`${n} (${o.tienda} → ${otra.tienda})`); return; }
                 if (!w.eliminados.some(e => sameAdvisor(e, { nombre: n, cedula: ced }))) w.eliminados.push({ nombre: n, cedula: advDigits(ced), nombres: [n], at, by, por: 'malla' });
-                const vend = opts.ventasMes ? int(opts.ventasMes(o, n, ced)) : 0, ret = opts.retener && vend > 0 ? (opts.retenerUds || 60) : 0;
-                if (ret && !w.retenida.some(r => sameAdvisor(r, { nombre: n }))) w.retenida.push({ nombre: n, uds: ret, at, by, por: 'malla' });
-                log.salen.push({ nombre: n, tienda: o.tienda, vend, ret });
+                const vend = opts.ventasMes ? int(opts.ventasMes(o, n, ced)) : 0;
+                log.salen.push({ nombre: n, tienda: o.tienda, vend });
             });
         });
     }
     const ops = Object.values(upd).filter(u => u.ch).map(u => {
-        const data = { asesores: [...new Set(u.asesores)], asesoresVacio: !u.asesores.length, cedulas: u.cedulas, bajas: u.bajas, reactivados: u.reactivados, eliminados: u.eliminados, metasAsesor: Object.keys(u.metasAsesor).length ? u.metasAsesor : null, metaRetenida: metaRetenidaDoc(u.retenida), isConfigured: true, updatedAt: at };
+        const data = { asesores: [...new Set(u.asesores)], asesoresVacio: !u.asesores.length, cedulas: u.cedulas, bajas: u.bajas, reactivados: u.reactivados, eliminados: u.eliminados, metasAsesor: Object.keys(u.metasAsesor).length ? u.metasAsesor : null, metaRetenida: null, isConfigured: true, updatedAt: at };
         if (!opts.dry) Object.assign(u.st, data); return { op: 'set', col: COL.stores, id: u.st.id, data, merge: true };
     });
     if (ops.length && !opts.dry) resetAdvCache();
@@ -767,13 +812,10 @@ function openStoreRefs(storeId) {
         if (State.tab && Modules[State.tab] && Modules[State.tab].onData) Modules[State.tab].onData();
     };
 }
-// Meta retenida: cuando sale un asesor (retiro, eliminación o malla), sus 60 uds (por defecto) se quedan en el target de la
-// tienda ese mes; el que entra trae su propia meta. Ej.: zona en 1.700, sale uno y entra otro → 1.760. Se edita a mano en Gestión.
-const metaRetenidaList = st => { const r = st && st.metaRetenida; return r && r.mes === todayStr().slice(0, 7) ? (r.items || []) : []; };
-const metaRetenidaDoc = items => (items && items.length ? { mes: todayStr().slice(0, 7), items } : null);
-const metaRetenida = st => sum(metaRetenidaList(st).map(r => int(r.uds)));
+// Target de la tienda = el del archivo del mes (cargado por el administrador) con los ajustes del coordinador de la zona.
+// No depende de los asesores: si uno sale o entra, el target del PDV no cambia (se reparte entre los asesores activos).
 const storeMetaBase = st => int(st && st.metaMes) || sum(INFINIX_MODELS.map(m => int(st && st.metas && st.metas[m.key])));
-const storeMetaMes = st => storeMetaBase(st) + metaRetenida(st);
+const storeMetaMes = storeMetaBase;
 // Inserta o reemplaza en el estado sin duplicar (el listener en tiempo real puede haber llegado antes)
 const upsertState = (key, doc) => { State[key] = State[key].filter(x => x.id !== doc.id).concat(doc); };
 const storeInvTotal = st => sum(INFINIX_MODELS.map(m => int(st && st.inventario && st.inventario[m.key])));
@@ -925,9 +967,17 @@ const esLunes = () => !!window.__fakeMonday || parseD(todayStr()).getDay() === 1
 const lunesAbierto = st => (esLunes() || inReminderWindow()) && (st && st.lunesEdit) !== todayStr();
 const mesAbierto = () => !esLunes() && inReminderWindow();
 const canTarget = () => !!(State.session && ['coordinador', 'gerente', 'admin'].includes(State.session.rol));
+// Target: el Excel del mes lo carga SOLO el administrador y los ajustes de cada PDV los hace SOLO el coordinador de su zona
+// (el administrador, de cualquier zona). Supervisor, formador, gerente y tienda ven el target pero no lo cambian.
+const canTargetLoad = () => !!(State.session && State.session.type === 'staff' && State.session.rol === 'admin');
+const canTargetEdit = zona => !!(State.session && State.session.type === 'staff' && (State.session.rol === 'admin' || (State.session.rol === 'coordinador' && (!zona || inScope(zona)))));
+// Mes operativo: el último día del mes, desde las 7:00 p. m., ya cuenta como el mes siguiente (igual que la data DCR)
+const opMonth = (d = new Date()) => { const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); const x = new Date(d.getFullYear(), d.getMonth() + (d.getDate() === last && d.getHours() >= 19 ? 1 : 0), 1); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}`; };
 // Ajustes manuales: lo que el staff corrige a mano queda marcado y ninguna carga automática lo pisa
 const MANUAL_KEYS = ['asesores', 'hc', 'metas', 'metaMes', 'metasComp', 'metasAcc', 'metasAsesor', 'kpi'];
-const markManual = (st, fields) => ({ manualFields: [...new Set([...((st && st.manualFields) || []), ...fields.filter(f => MANUAL_KEYS.includes(f))])], manualAt: Date.now(), manualBy: (State.session && State.session.nombre) || '' });
+// manualMes = mes al que pertenecen los ajustes: valen todo ese mes y ninguna carga del archivo los pisa. En un mes nuevo se empieza de cero.
+const manualMesOf = st => (st && (st.manualMes || st.targetMes)) || '';
+const markManual = (st, fields) => { const mes = todayStr().slice(0, 7), keep = manualMesOf(st) === mes ? (st.manualFields || []) : []; return { manualFields: [...new Set([...keep, ...fields.filter(f => MANUAL_KEYS.includes(f))])], manualMes: mes, manualAt: Date.now(), manualBy: (State.session && State.session.nombre) || '' }; };
 const isManual = (st, f) => !!(st && (st.manualFields || []).includes(f));
 const seedOf = id => (typeof INITIAL_STORES_SEED !== 'undefined' ? INITIAL_STORES_SEED : []).find(s => s.id === id) || null;
 function seedFields(st, s) {
@@ -942,7 +992,11 @@ function seedFields(st, s) {
     if (s.asesoresSeed && s.asesoresSeed.length) upd.asesores = s.asesoresSeed.slice();
     if (s.ciudad && !st.ciudad) upd.ciudad = s.ciudad;
     (st.manualFields || []).forEach(f => { delete upd[f]; if (f === 'metas') delete upd.metaMes; });      // lo manual manda
+    // Si la tienda ya tiene el target de un mes posterior (cargado por el administrador o ajustado), la semilla de noviembre no lo toca
+    if ((st.targetMes && st.targetMes > upd.targetMes) || (st.targetBase && st.targetBase.mes > upd.targetMes)) ['metas', 'metaMes', 'kpi', 'capa', 'hc', 'targetMes', 'metasAsesor', 'targetsAsesor'].forEach(k => { delete upd[k]; });
     if (st.targetMes && st.targetMes > upd.targetMes) delete upd.targetMes;
+    // Los asesores de la semilla solo sirven para una tienda que nunca se configuró: la malla y la data DCR manejan la lista después
+    if (Array.isArray(st.asesores) && (st.asesores.length || st.asesoresVacio)) delete upd.asesores;
     return upd;
 }
 // Limpieza única: datos de demostración que quedaron en la nube ("Asesor 1, Asesor 2…", targets e inventario de prueba,
@@ -984,13 +1038,21 @@ async function cleanupDemo() {
     } catch (e) { console.warn('limpieza demo', e); }
 }
 
-// Devuelve una tienda a los datos automáticos (data base del mes) y quita las marcas de ajuste manual
+// Devuelve una tienda al target del archivo del mes (el que cargó el administrador) y quita las marcas de ajuste manual.
+// Los asesores no se tocan: los maneja la malla y la data DCR.
 function restoreAuto(st) {
-    const s = seedOf(st.id), upd = { manualFields: [], manualAt: null, manualBy: null, updatedAt: Date.now() };
-    if (s) {
-        const base = seedFields({ ...st, manualFields: [] }, s);
-        (st.manualFields || []).forEach(f => { if (f in base) upd[f] = base[f]; if (f === 'metas') upd.metaMes = base.metaMes; });
-        if ((st.manualFields || []).includes('asesores')) upd.asesores = (s.asesoresSeed || []).slice();
+    const upd = { manualFields: [], manualAt: null, manualBy: null, manualMes: null, updatedAt: Date.now() };
+    const B = st.targetBase && st.targetBase.mes === todayStr().slice(0, 7) ? st.targetBase : null;
+    if (B) {
+        (st.manualFields || []).forEach(f => { if (f in B && ['metas', 'metaMes', 'hc', 'kpi', 'capa'].includes(f)) upd[f] = B[f]; if (f === 'metas') upd.metaMes = B.metaMes; });
+        if ((st.manualFields || []).includes('metasAsesor')) { upd.metasAsesor = null; upd.targetsAsesor = null; }
+    } else {
+        // El administrador aún no cargó el target de este mes: lo que se puede restaurar es la base con la que arrancó la tienda
+        const sd = seedOf(st.id);
+        if (sd) {
+            (st.manualFields || []).forEach(f => { if (f === 'metas') { upd.metas = sd.metas || {}; upd.metaMes = sd.metaMes || 0; } else if (f === 'hc') upd.hc = { ...(st.hc || {}), ...(sd.hc || {}) }; else if (['kpi', 'capa'].includes(f)) upd[f] = sd[f] || null; });
+            if ((st.manualFields || []).includes('metasAsesor')) { upd.metasAsesor = sd.metasAsesor || null; upd.targetsAsesor = null; }
+        }
     }
     return upd;
 }
@@ -1374,11 +1436,11 @@ function renderHeader() {
 // Cada tienda guarda de qué mes es su target (targetMes). Del 1 al 5 se avisa en la app y, si se dieron permisos,
 // con una notificación del teléfono al abrirla (una vez al día) cuáles PDV aún no tienen target y HC del mes.
 const storeTargetMonth = st => (st && (st.targetMes || (st.seedVersion ? '2026-11' : ''))) || '';
-const targetPending = st => storeTargetMonth(st) !== todayStr().slice(0, 7);
+const targetPending = st => storeTargetMonth(st) !== todayStr().slice(0, 7) && !(st && st.targetBase && st.targetBase.mes === todayStr().slice(0, 7));
 const reminderDay = () => window.__reminderDay || int(todayStr().slice(8));
 const inReminderWindow = () => reminderDay() >= 1 && reminderDay() <= 5;
 function pendingTargetStores() {
-    const s = State.session; if (!s || s.type !== 'staff' || !canTarget()) return [];
+    const s = State.session; if (!s || s.type !== 'staff' || !['admin', 'coordinador'].includes(s.rol)) return [];
     return scopedStoresAll().filter(chainOn).filter(targetPending);
 }
 // Recordatorios de la app: cada uno dice si aplica hoy, su texto, su botón y su notificación del teléfono (una vez al día).
@@ -1396,8 +1458,8 @@ function inicioMesPend(st) {
 // repeat: horas entre una notificación y la siguiente (del 1 al 5 se insiste varias veces al día)
 const REMINDERS = [
     {   id: 'target', repeat: 3, when: () => inReminderWindow() && pendingTargetStores().length > 0,
-        text: () => { const P = pendingTargetStores(), tot = scopedStoresAll().filter(chainOn).length; return `📅 Del 1 al 5: carga el <b>target y el HC de ${esc(mesLargo(todayStr().slice(0, 7)))}</b>. Faltan <b>${P.length}</b> de ${tot} PDV. Mientras tanto se trabaja con el target de ${esc(prevMonthName())}.`; },
-        btn: 'Ver pendientes', go: () => { State.adminPend = true; navigate('admin'); },
+        text: () => { const P = pendingTargetStores(), tot = scopedStoresAll().filter(chainOn).length, ad = canTargetLoad(); return ad ? `📅 Del 1 al 5: carga el <b>target de ${esc(mesLargo(todayStr().slice(0, 7)))}</b> (Cargar datos). Faltan <b>${P.length}</b> de ${tot} PDV. Mientras tanto se trabaja con el target de ${esc(prevMonthName())}.` : `📅 El administrador aún no ha cargado el <b>target de ${esc(mesLargo(todayStr().slice(0, 7)))}</b> en <b>${P.length}</b> de ${tot} PDV de tu zona. Cuando lo cargue, revisa y ajusta el de cada tienda (Gestión › Tiendas). Mientras tanto se trabaja con el de ${esc(prevMonthName())}.`; },
+        btn: 'Ver pendientes', go: () => { if (canTargetLoad()) navigate('datos'); else { State.adminPend = true; navigate('admin'); } },
         note: () => { const P = pendingTargetStores(); return `Faltan ${P.length} PDV por cargar target y HC: ${P.slice(0, 3).map(x => x.tienda).join(', ')}${P.length > 3 ? '…' : ''}`; } },
     {   id: 'tgtprev', when: () => { const st = currentStore(); return !!st && inReminderWindow() && targetPending(st); },
         text: () => `🎯 Se trabaja con el <b>target de ${esc(prevMonthName())}</b> hasta que carguen el de ${esc(MESES[+todayStr().slice(5, 7) - 1])}.` },
@@ -1516,19 +1578,22 @@ function navigate(tab) {
 function openStoreSettings(storeId, opts = {}) {
     const st = storeById(storeId); if (!st) return;
     // Asesores: los configurados o, la primera vez, los que trae la data DCR para ese PDV
-    const as = advCfg(st).filter(n => !isBaja(st, n, (st.cedulas || {})[n])), hc = st.hc || {}, inv = st.inventario || {}, metas = st.metas || {};
+    const as = storeAdvNames(st), hc = st.hc || {}, inv = st.inventario || {}, metas = st.metas || {};
     const foco = st.foco || {};
     const metasComp = st.metasComp || {}, invAcc = st.invAcc || {}, metasAcc = st.metasAcc || {};
     const numIn = (id, v) => `<input class="input num" type="number" inputmode="numeric" min="0" id="${id}" value="${int(v)}">`;
     // El staff (supervisor, formador, coordinador, gerente) edita todo a mano: asesores, meta por asesor, targets y clave
     const staffEdit = !!(State.session && State.session.type === 'staff') && canTarget();
+    // Target (por referencia, total del mes, accesorios y meta por asesor): solo el coordinador de la zona o el administrador
+    const tgtEdit = canTargetEdit(st.zona);
+    const init = { asesores: as.slice(), hc: { ...hc }, inventario: { ...inv }, metas: { ...metas }, metasComp: { ...metasComp }, metasAcc: { ...metasAcc }, invAcc: { ...invAcc }, foco: { ref: foco.ref || '', nota: foco.nota || '' }, logoKey: normLogoKey(st.logoKey), cadena: st.cadena || '' };
     // Tienda: todo bloqueado salvo la contraseña; los lunes se abre una vez el HC y el inventario
     const storeUser = !(State.session && State.session.type === 'staff') && !opts.onboarding;
     const mondayOpen = storeUser && lunesAbierto(st);
     const metaAs = st.metasAsesor || {};
     const metaKeyOf = n => Object.keys(metaAs).find(k => sameAdvisor({ nombre: k }, { nombre: n }) || nameSubset(k, n));
-    const advRow = (n, i) => `<div class="adv-edit" data-row><input class="input" data-asn placeholder="Nombre del asesor ${i + 1}" value="${esc(n || '')}">${staffEdit ? `<input class="input num" type="number" inputmode="numeric" min="0" data-asm placeholder="—" title="Meta del mes del asesor (unidades)" value="${n && metaKeyOf(n) ? int(metaAs[metaKeyOf(n)]) : ''}">` : ''}<button type="button" class="icon-btn" data-asx title="Quitar asesor">✕</button></div>`;
-    const manualTxt = (st.manualFields || []).length ? `<div class="manual-note">✋ Ajustado a mano${st.manualBy ? ' por ' + esc(st.manualBy) : ''}${st.manualAt ? ' el ' + dstr(new Date(st.manualAt)) : ''}: ${(st.manualFields || []).map(f => ({ asesores: 'asesores', hc: 'HC', metas: 'target por referencia', metaMes: 'target del mes', metasComp: 'target competencia', metasAcc: 'target accesorios', metasAsesor: 'meta por asesor', kpi: 'ROI' })[f] || f).join(', ')}. Las cargas automáticas no cambian estos datos.${staffEdit ? ' <button type="button" class="btn btn-ghost sm" id="sc-auto">↺ Volver a datos automáticos</button>' : ''}</div>` : '';
+    const advRow = (n, i) => `<div class="adv-edit" data-row><input class="input" data-asn placeholder="Nombre del asesor ${i + 1}" value="${esc(n || '')}">${staffEdit ? `<input class="input num" type="number" inputmode="numeric" min="0" data-asm placeholder="—" title="${tgtEdit ? 'Meta del mes del asesor (unidades)' : 'Solo el coordinador de la zona cambia la meta del asesor'}" value="${n && metaKeyOf(n) ? int(metaAs[metaKeyOf(n)]) : ''}" ${tgtEdit ? '' : 'disabled'}>` : ''}<button type="button" class="icon-btn" data-asx title="Quitar asesor">✕</button></div>`;
+    const manualTxt = (st.manualFields || []).length ? `<div class="manual-note">✋ Ajustado a mano${st.manualBy ? ' por ' + esc(st.manualBy) : ''}${st.manualAt ? ' el ' + dstr(new Date(st.manualAt)) : ''}: ${(st.manualFields || []).map(f => ({ asesores: 'asesores', hc: 'HC', metas: 'target por referencia', metaMes: 'target del mes', metasComp: 'target competencia', metasAcc: 'target accesorios', metasAsesor: 'meta por asesor', kpi: 'ROI' })[f] || f).join(', ')}. Ninguna carga del archivo cambia estos datos este mes.${staffEdit ? ' <button type="button" class="btn btn-ghost sm" id="sc-auto">↺ Volver a datos automáticos</button>' : ''}</div>` : '';
     const m = openModal(`
         <h3 class="modal-title">${opts.onboarding ? 'Configuración inicial de la tienda' : 'Ajustes de tienda'}</h3>
         <p class="mute">${esc(st.tienda)} · ${esc(st.ciudad || '')}. ${opts.onboarding ? 'Se hace una sola vez; después el reporte abre listo para llenar.' : ''}</p>
@@ -1565,6 +1630,7 @@ function openStoreSettings(storeId, opts = {}) {
         <table class="tbl compact"><thead><tr><th>Referencia</th><th>Target mes</th><th>Inventario</th></tr></thead><tbody>
             ${INFINIX_MODELS.map(x => `<tr><td>${esc(x.name)}</td><td>${numIn('sc-meta-' + x.key, metas[x.key])}</td><td>${numIn('sc-inv-' + x.key, inv[x.key])}</td></tr>`).join('')}
         </tbody></table>
+        ${tgtEdit ? '<p class="hint">El target viene del Excel del mes que carga el administrador. Lo que ajustes aquí queda guardado todo el mes: ninguna carga posterior lo cambia.</p>' : '<p class="hint">🔒 El target lo ajusta solo el coordinador de la zona (viene del Excel que carga el administrador).</p>'}
 
         <h4 class="sec">5 · Target e inventario de accesorios</h4>
         <table class="tbl compact"><thead><tr><th>Accesorio</th><th>Target mes</th><th>Inventario</th></tr></thead><tbody>
@@ -1583,6 +1649,7 @@ function openStoreSettings(storeId, opts = {}) {
             <button class="btn btn-primary" id="sc-save">Guardar configuración</button>
         </div>`, { wide: true, locked: !!opts.onboarding });
 
+    if (!storeUser && !tgtEdit) $$('[id^="sc-meta-"], [id^="sc-macc-"]', m).forEach(el => { el.disabled = true; });
     if (storeUser) {
         $$('input, select, textarea, #sc-add, [data-asx]', m).forEach(el => { if (el.id !== 'sc-pass' && !el.closest('.modal-x')) { el.disabled = true; } });
         if (mondayOpen) $$('[id^="sc-hc-"], [id^="sc-inv-"], [id^="sc-iacc-"], [id^="sc-mc-"]', m).forEach(el => { el.disabled = false; });
@@ -1604,9 +1671,9 @@ function openStoreSettings(storeId, opts = {}) {
         await Data.set(COL.stores, st.id, { passHash: null, passVer: null }, true); st.passHash = null; st.passVer = null; toast('Contraseña restablecida a la clave inicial', 'ok');
     };
     if ($('#sc-auto', m)) $('#sc-auto', m).onclick = async () => {
-        if (!await confirmBox('Se quitan los ajustes manuales y la tienda vuelve a los datos de la carga automática (target, HC, asesores y metas). ¿Continuar?', 'Volver a automático')) return;
+        if (!await confirmBox('Se quitan los ajustes manuales de target y HC y la tienda vuelve a lo que dice el Excel del mes cargado por el administrador. Los asesores no cambian. ¿Continuar?', 'Volver al archivo')) return;
         const upd = restoreAuto(st); await Data.set(COL.stores, st.id, upd, true); Object.assign(st, upd);
-        closeModal(m); toast('Tienda de nuevo con datos automáticos', 'ok'); openStoreSettings(st.id, opts);
+        closeModal(m); toast('Tienda de nuevo con el target del archivo', 'ok'); openStoreSettings(st.id, opts);
     };
     $('#sc-save', m).onclick = async () => {
         if (!canWrite()) return;
@@ -1627,7 +1694,7 @@ function openStoreSettings(storeId, opts = {}) {
             toast(mondayOpen ? 'HC, targets de la competencia e inventario actualizados.' : 'Contraseña actualizada', 'ok', 5000);
             renderHeader(); if (State.tab) navigate(State.tab); return;
         }
-        const rows = $$('#sc-advs [data-row]', m).map(r => ({ n: $('[data-asn]', r).value.trim().replace(/\s+/g, ' '), meta: staffEdit ? $('[data-asm]', r).value.trim() : '' })).filter(x => x.n);
+        const rows = $$('#sc-advs [data-row]', m).map(r => ({ n: $('[data-asn]', r).value.trim().replace(/\s+/g, ' '), meta: staffEdit && $('[data-asm]', r) ? $('[data-asm]', r).value.trim() : '' })).filter(x => x.n);
         const asesores = [...new Set(rows.map(x => x.n))];
         const err = $('#sc-err', m);
         if (!asesores.length) { err.textContent = 'Registra al menos un asesor.'; err.hidden = false; return; }
@@ -1635,38 +1702,54 @@ function openStoreSettings(storeId, opts = {}) {
         if (pass && pass.length < 6) { err.textContent = 'La contraseña debe tener al menos 6 caracteres.'; err.hidden = false; return; }
         const chainName = $('#sc-chain-name', m).value.trim().toUpperCase();
         if (logoKey === 'otro' && !chainName) { err.textContent = 'Escribe el nombre de la cadena.'; err.hidden = false; return; }
-        const upd = {
-            logoKey, asesores, asesoresVacio: !asesores.length, isConfigured: true, updatedAt: Date.now(),
-            foco: { ref: $('#sc-foco-ref', m).value, nota: $('#sc-foco-nota', m).value.trim(), at: Date.now() },
-            cedulas: Object.fromEntries(asesores.map(a => [a, (st.cedulas || {})[a] || ''])),
-            hc: Object.fromEntries(BRANDS.map(b => [b, numf($('#sc-hc-' + b, m).value)])),
-            inventario: Object.fromEntries(INFINIX_MODELS.map(x => [x.key, int($('#sc-inv-' + x.key, m).value)])),
-            metas: Object.fromEntries(INFINIX_MODELS.map(x => [x.key, int($('#sc-meta-' + x.key, m).value)])),
-            metasComp: Object.fromEntries(BRANDS.filter(b => b !== 'INFINIX').map(b => [b, int($('#sc-mc-' + b, m).value)])),
-            metasAcc: Object.fromEntries(INFINIX_ACCESSORIES.map(x => [x.key, int($('#sc-macc-' + x.key, m).value)])),
-            invAcc: Object.fromEntries(INFINIX_ACCESSORIES.map(x => [x.key, int($('#sc-iacc-' + x.key, m).value)])),
-        };
-        // Si cambia la cadena, el nombre comercial sigue al logo; si no, se conserva (p. ej. "ALKOSTO CENTRO")
-        if (logoKey === 'otro') upd.cadena = chainName;
-        else if (normLogoKey(st.logoKey) !== logoKey || !st.cadena) upd.cadena = CHAINS[logoKey].name.toUpperCase();
-        { const rm = refsMesUpd(st, upd.inventario); if (rm) upd.refsMes = rm; }
-        upd.targetMes = todayStr().slice(0, 7);                  // target y HC confirmados para este mes (recordatorio del 1 al 5)
-        const sumMetas = sum(Object.values(upd.metas));
-        if (sumMetas > 0) upd.metaMes = sumMetas;               // las metas por referencia definen el total del mes
+        // Solo se guarda lo que la persona cambió en esta ventana: así un formulario abierto desde hace rato nunca pisa el target
+        // que el administrador cargó mientras tanto ni la lista de asesores que dejó la malla.
+        const norm = v => { if (v && typeof v === 'object' && !Array.isArray(v)) { const e = Object.entries(v).filter(([, x]) => x !== 0 && x !== '' && x != null).sort(); return e.length ? JSON.stringify(e) : 'null'; } return JSON.stringify(Array.isArray(v) ? (v.length ? v : null) : (v || null)); };
+        const upd = { isConfigured: true, updatedAt: Date.now() };
+        const put = (k, v) => { if (norm(v) !== norm(init[k])) upd[k] = v; };
+        put('hc', Object.fromEntries(BRANDS.map(b => [b, numf($('#sc-hc-' + b, m).value)])));
+        put('inventario', Object.fromEntries(INFINIX_MODELS.map(x => [x.key, int($('#sc-inv-' + x.key, m).value)])));
+        put('metasComp', Object.fromEntries(BRANDS.filter(b => b !== 'INFINIX').map(b => [b, int($('#sc-mc-' + b, m).value)])));
+        put('invAcc', Object.fromEntries(INFINIX_ACCESSORIES.map(x => [x.key, int($('#sc-iacc-' + x.key, m).value)])));
+        if (tgtEdit) {
+            put('metas', Object.fromEntries(INFINIX_MODELS.map(x => [x.key, int($('#sc-meta-' + x.key, m).value)])));
+            put('metasAcc', Object.fromEntries(INFINIX_ACCESSORIES.map(x => [x.key, int($('#sc-macc-' + x.key, m).value)])));
+        }
+        if (upd.hc) upd.hc = { ...(st.hc || {}), ...upd.hc };
+        const foco2 = { ref: $('#sc-foco-ref', m).value, nota: $('#sc-foco-nota', m).value.trim() };
+        if (foco2.ref !== init.foco.ref || foco2.nota !== init.foco.nota) upd.foco = { ...foco2, at: Date.now() };
+        if (logoKey !== init.logoKey || (logoKey === 'otro' && chainName !== init.cadena)) {
+            upd.logoKey = logoKey;       // si cambia la cadena, el nombre comercial sigue al logo; si no, se conserva (p. ej. "ALKOSTO CENTRO")
+            upd.cadena = logoKey === 'otro' ? chainName : CHAINS[logoKey].name.toUpperCase();
+        }
+        const advChanged = norm([...asesores].sort()) !== norm([...as].sort());
+        if (advChanged) {
+            upd.asesores = asesores; upd.asesoresVacio = !asesores.length;
+            upd.cedulas = Object.fromEntries(asesores.map(a => [a, (st.cedulas || {})[a] || '']));
+            const nuevos = asesores.filter(n => !as.some(x => sameAdvisor({ nombre: x }, { nombre: n })));
+            if (nuevos.length) upd.altas = altasUpd(st, nuevos);
+        }
+        if (upd.inventario) { const rm = refsMesUpd(st, upd.inventario); if (rm) upd.refsMes = rm; }
+        if (upd.metas) {
+            const sumMetas = sum(Object.values(upd.metas));
+            if (sumMetas > 0) upd.metaMes = sumMetas;               // las metas por referencia definen el total del mes
+            upd.targetMes = todayStr().slice(0, 7);                  // target ajustado para este mes (recordatorio del 1 al 5)
+        }
         if (pass) { upd.passHash = pwdHash(pass); upd.passVer = passEnc(pass); }
         if (staffEdit) {
             // Meta por asesor: se conserva el nombre con el que vino del seguimiento; sin valor = reparto del target de la tienda
             const nextMeta = { ...metaAs };
             as.forEach(n => { if (!asesores.some(a => sameAdvisor({ nombre: a }, { nombre: n }))) { const k = metaKeyOf(n); if (k) delete nextMeta[k]; } });
-            rows.forEach(x => { const k = metaKeyOf(x.n); if (k) delete nextMeta[k]; if (x.meta !== '') nextMeta[k || x.n] = int(x.meta); });
-            upd.metasAsesor = Object.keys(nextMeta).length ? nextMeta : null;
+            if (tgtEdit) rows.forEach(x => { const k = metaKeyOf(x.n); if (k) delete nextMeta[k]; if (x.meta !== '') nextMeta[k || x.n] = int(x.meta); });
+            if (norm(nextMeta) !== norm(metaAs)) upd.metasAsesor = Object.keys(nextMeta).length ? nextMeta : null;
             // Quitar = retirado (sale de rankings y calculadora; sus unidades siguen en la tienda). Volver a agregarlo lo reactiva.
-            const bajas = (st.bajas || []).filter(b => !asesores.some(a => sameAdvisor(b, { nombre: a }) || nameSubset(b.nombre, a)));
-            as.filter(n => !asesores.some(a => sameAdvisor({ nombre: a }, { nombre: n }))).forEach(n => { if (!bajas.some(b => sameAdvisor(b, { nombre: n }))) bajas.push({ nombre: n, cedula: (st.cedulas || {})[n] || '', at: Date.now(), by: State.session.nombre }); });
-            upd.bajas = bajas;
+            if (advChanged) {
+                const bajas = (st.bajas || []).filter(b => !asesores.some(a => sameAdvisor(b, { nombre: a }) || nameSubset(b.nombre, a)));
+                as.filter(n => !asesores.some(a => sameAdvisor({ nombre: a }, { nombre: n }))).forEach(n => { if (!bajas.some(b => sameAdvisor(b, { nombre: n }))) bajas.push({ nombre: n, cedula: (st.cedulas || {})[n] || '', at: Date.now(), by: State.session.nombre }); });
+                upd.bajas = bajas;
+            }
         }
-        const norm = v => { if (v && typeof v === 'object' && !Array.isArray(v)) { const e = Object.entries(v).filter(([, x]) => x !== 0 && x !== '' && x != null).sort(); return e.length ? JSON.stringify(e) : 'null'; } return JSON.stringify(Array.isArray(v) ? (v.length ? v : null) : (v || null)); };
-        const changed = MANUAL_KEYS.filter(k => k in upd && norm(upd[k]) !== norm(st[k]));
+        const changed = MANUAL_KEYS.filter(k => k in upd);
         if (changed.length && !opts.onboarding) Object.assign(upd, markManual(st, changed));
         const r = await Data.set(COL.stores, st.id, upd, true);
         Object.assign(st, upd);

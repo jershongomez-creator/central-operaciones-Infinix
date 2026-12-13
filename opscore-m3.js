@@ -168,6 +168,7 @@ registerModule('m3', (() => {
             const prev = await Data.get(COL.visits, visitId());          // el reporte de hoy se puede retomar
             if (prev && prev.fotosMini && prev.fotosMini.length) { minis = [0, 1, 2].map(i => prev.fotosMini[i] || null); fotos = minis.slice(); }
             if (prev && prev.form) F = { ...fresh(), ...prev.form, ejec: { ...fresh().ejec, ...(prev.form.ejec || {}) }, ejecItems: (prev.form.ejecItems || []).map(x => ({ ...x })) };
+            { const st0 = storeById(storeId); if (st0) F.metaMes = storeMetaMes(st0); }       // el target es siempre el vigente de la tienda, no el de un borrador viejo
             if (planRow) {
                 const acc = (planRow.acciones || []).map((t, j) => ({ t: String(t || '').trim(), j })).filter(a => a.t);
                 const old = F.planAcciones || [];
@@ -253,7 +254,7 @@ registerModule('m3', (() => {
             <div class="grid-num" style="margin-top:0">
                 <label class="numcell"><span>Meta del día</span>${n('metaDia', F.metaDia)}</label>
                 <label class="numcell"><span>Venta de hoy</span>${n('ventaDia', F.ventaDia)}</label>
-                ${F.auto ? '' : `<label class="numcell"><span>Meta mes</span>${n('metaMes', F.metaMes)}</label><label class="numcell"><span>Venta mes</span>${n('ventaMes', F.ventaMes)}</label>`}
+                ${F.auto ? '' : `<label class="numcell"><span>Meta mes</span>${n('metaMes', F.metaMes, true)}</label><label class="numcell"><span>Venta mes</span>${n('ventaMes', F.ventaMes)}</label>`}
             </div>
         </section>
         <section class="kpi-row" id="m3-kpis"></section>
@@ -418,7 +419,6 @@ registerModule('m3', (() => {
         const ops = [{ op: 'set', col: COL.visits, id: doc.id, data: doc, merge: false }];
         if (!F.auto && st) {                             // sin cierres: lo digitado queda guardado en la tienda
             const upd = { manual: { ...(st.manual && st.manual.month === doc.month ? st.manual : {}), month: doc.month, ventaMes: ventaAcum(F) } };
-            if (int(F.metaMes) !== storeMetaMes(st)) upd.metaMes = Math.max(0, int(F.metaMes) - metaRetenida(st));
             Object.assign(st, upd); ops.push({ op: 'set', col: COL.stores, id: st.id, data: upd, merge: true });
         }
         return Data.batch(ops);

@@ -285,7 +285,7 @@ const DayStatus = (() => {
 // ---------- Archivo de target del mes ----------
 const TargetFile = (() => {
     // Encuentra la tabla: fila con ZONA y TIENDA y una columna TARGET
-    function parse(sheets) {
+    function parse(sheets, fileName) {
         for (const sh of sheets) {
             const hi = sh.rows.findIndex(r => r.some(c => Match.N(c) === 'ZONA') && r.some(c => Match.N(c) === 'TIENDA') && r.some(c => /^TARGET/.test(Match.N(c))));
             if (hi < 0) continue;
@@ -309,9 +309,40 @@ const TargetFile = (() => {
                     capa: C.capa >= 0 ? Math.round(XL.num(r[C.capa])) : 0
                 });
             }
-            if (rows.length) return { sheet: sh.name, rows, models: models.length };
+            if (rows.length) return { sheet: sh.name, rows, models: models.length, mes: detectMonth(sh, hi, fileName) };
         }
         throw new Error('No encontré la tabla de target: debe tener columnas ZONA, CADENA, TIENDA, HC y TARGET.');
+    }
+    // ---- ¿De qué mes es el archivo? Se busca el nombre del mes (diciembre, dic 2026, 2026-12…) en lo que identifica al archivo:
+    // 1) títulos de columnas de TARGET/META, 2) nombre de la hoja y del archivo, 3) el resto del encabezado (filas sobre la tabla).
+    // Devuelve { tier, meses: ['2026-12' | '--12' (sin año)], texto } o null si no se encuentra ninguno.
+    const MESES_RX = [['01', 'ENERO'], ['02', 'FEBRERO'], ['03', 'MARZO'], ['04', 'ABRIL'], ['05', 'MAYO'], ['06', 'JUNIO'], ['07', 'JULIO'], ['08', 'AGOSTO'], ['09', 'SEPTIEMBRE|SETIEMBRE'], ['10', 'OCTUBRE'], ['11', 'NOVIEMBRE'], ['12', 'DICIEMBRE']];
+    const ABR = { ENE: '01', FEB: '02', MAR: '03', ABR: '04', MAY: '05', JUN: '06', JUL: '07', AGO: '08', SEP: '09', SEPT: '09', OCT: '10', NOV: '11', DIC: '12' };
+    function monthsIn(v) {
+        const out = new Set();
+        if (v instanceof Date && !isNaN(v)) { out.add(`${v.getFullYear()}-${pad2(v.getMonth() + 1)}`); return out; }
+        const t = String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(); if (!t) return out;
+        MESES_RX.forEach(([mm, rx]) => { const re = new RegExp('(?:^|[^A-Z])(?:' + rx + ')(?![A-Z])[\\s._\\-/]*(?:DE\\s+)?(20\\d{2}|\\d{2}(?!\\d))?', 'g'); let m; while ((m = re.exec(t))) { const y = m[1] ? (m[1].length === 2 ? '20' + m[1] : m[1]) : '-'; out.add(`${y}-${mm}`); } });
+        const re2 = /(?:^|[^A-Z])(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEPT|SEP|OCT|NOV|DIC)[\s._\-/]*(20\d{2}|\d{2})(?!\d)/g; let m2; while ((m2 = re2.exec(t))) out.add(`${m2[2].length === 2 ? '20' + m2[2] : m2[2]}-${ABR[m2[1]]}`);
+        const re4 = /(?:^|[^A-Z])(ENE|FEB|ABR|JUN|JUL|AGO|SEPT|SEP|OCT|NOV|DIC)(?![A-Z])/g; let m4; while ((m4 = re4.exec(t))) if (!/-(0[1-9]|1[0-2])$/.test([...out].find(x => x.endsWith('-' + ABR[m4[1]])) || '')) out.add(`--${ABR[m4[1]]}`);
+        const re3 = /(?:^|\D)(20\d{2})[-/.](0?[1-9]|1[0-2])(?!\d)/g; let m3; while ((m3 = re3.exec(t))) out.add(`${m3[1]}-${pad2(+m3[2])}`);
+        return out;
+    }
+    function detectMonth(sh, hi, fileName) {
+        const tiers = [new Set(), new Set(), new Set()], seen = [[], [], []];
+        const add = (i, v) => monthsIn(v).forEach(x => { tiers[i].add(x); if (seen[i].length < 4) seen[i].push(String(v instanceof Date ? v.toISOString().slice(0, 10) : v).trim().slice(0, 60)); });
+        for (let r = 0; r <= Math.min(hi, sh.rows.length - 1); r++) (sh.rows[r] || []).forEach(c => { if (c === '' || c == null) return; if (/TARGET|META/.test(Match.N(c)) && !(c instanceof Date)) add(0, c); else add(2, c); });
+        add(1, sh.name); add(1, String(fileName || '').replace(/\.[a-z0-9]+$/i, ''));
+        const i = tiers.findIndex(t => t.size); if (i < 0) return null;
+        return { tier: i, meses: [...tiers[i]], texto: seen[i][0] || '' };
+    }
+    const mesCoincide = (det, ym) => !!det && det.meses.some(x => x === ym || x === '--' + ym.slice(4));
+    // Valida el archivo contra el mes en curso: { ok, msg, sinMes }
+    function checkMonth(P, ym) {
+        const nom = x => { if (x.startsWith('--')) return MESES[+x.slice(2) - 1] || x; const [y, m] = x.split('-'); return `${MESES[+m - 1] || m} ${y}`; };
+        if (!P.mes) return { ok: false, sinMes: true, msg: `No encontré el nombre del mes en el archivo (ni en los títulos de TARGET, ni en la hoja o el nombre del archivo). Debe decir ${mesLargo(ym)}.` };
+        if (mesCoincide(P.mes, ym)) return { ok: true, msg: `Archivo de ${mesLargo(ym)} ✔ (dice «${P.mes.texto}»)` };
+        return { ok: false, msg: `Este archivo es de ${P.mes.meses.map(nom).join(' / ')} («${P.mes.texto}») y estamos cargando ${mesLargo(ym)}. No se puede aplicar.` };
     }
     // Cruza cada fila con un PDV. Las tiendas inhabilitadas que pasaron su target a otra suman en esa otra.
     function match(P) {
@@ -324,39 +355,43 @@ const TargetFile = (() => {
         });
         return P;
     }
-    // Aplica al alcance del usuario. Mes nuevo = reemplaza; mismo mes = respeta lo ajustado a mano.
-    async function apply(P, month, fileName, force) {
+    // Aplica el target del mes en curso. Solo el administrador. El archivo deja la BASE del mes en cada tienda (targetBase);
+    // lo que el coordinador de la zona ajustó este mes se respeta siempre, también si el archivo se vuelve a cargar.
+    async function apply(P, fileName, opts = {}) {
+        if (!canTargetLoad()) throw new Error('Solo el administrador carga el target del mes.');
+        const ym = opMonth(), chk = checkMonth(P, ym);
+        if (!chk.ok && !(chk.sinMes && opts.confirmo)) throw new Error(chk.msg);
         const by = {}, me = State.session;
-        P.rows.filter(r => r.st && inScope(r.st.zona)).forEach(r => {
+        P.rows.filter(r => r.st).forEach(r => {
             const g = by[r.st.id] = by[r.st.id] || { st: r.st, target: 0, metas: {}, hc: 0, hcSet: false, kpi: null, capa: 0, n: 0 };
             g.target += r.target; Object.entries(r.metas).forEach(([k, v]) => { g.metas[k] = (g.metas[k] || 0) + v; });
             if (r.hc != null) { g.hc += r.hc; g.hcSet = true; }
             if (r.kpi) g.kpi = g.kpi ? { base: g.kpi.base + r.kpi.base, k400: g.kpi.k400 + r.kpi.k400, k700: g.kpi.k700 + r.kpi.k700 } : { ...r.kpi };
             g.capa += r.capa; g.n++;
         });
-        const ops = []; let kept = 0;
+        const ops = []; let kept = 0; const at = Date.now();
         Object.values(by).forEach(g => {
-            const st = g.st, sameMonth = storeTargetMonth(st) === month;
-            const upd = { metas: g.metas, metaMes: Math.round(g.target) || sum(Object.values(g.metas)), targetMes: month, targetFile: fileName, targetAt: Date.now(), targetBy: me.nombre, isConfigured: true, updatedAt: Date.now() };
-            if (g.hcSet) upd.hc = { ...(st.hc || {}), INFINIX: Math.round(g.hc * 10) / 10 };
-            if (g.kpi) upd.kpi = g.kpi;
-            if (g.capa) upd.capa = g.capa;
-            if (sameMonth && !force) {
-                (st.manualFields || []).forEach(f => { if (f in upd) { delete upd[f]; kept++; } if (f === 'metas') delete upd.metaMes; });
-            } else if (sameMonth) {                     // mismo mes, reemplazando lo manual: target, HC y ROI igual a la tabla (la meta por asesor se conserva)
-                upd.manualFields = (st.manualFields || []).filter(f => !['metas', 'metaMes', 'hc', 'kpi'].includes(f));
+            const st = g.st, metaMes = Math.round(g.target) || sum(Object.values(g.metas));
+            const baseDoc = { mes: ym, metas: g.metas, metaMes, file: fileName, at, by: me.nombre };
+            const upd = { metas: g.metas, metaMes, targetMes: ym, targetFile: fileName, targetAt: at, targetBy: me.nombre, isConfigured: true, metaRetenida: null, updatedAt: at };
+            if (g.hcSet) { upd.hc = { ...(st.hc || {}), INFINIX: Math.round(g.hc * 10) / 10 }; baseDoc.hc = upd.hc; }
+            if (g.kpi) { upd.kpi = g.kpi; baseDoc.kpi = g.kpi; }
+            if (g.capa) { upd.capa = g.capa; baseDoc.capa = g.capa; }
+            upd.targetBase = baseDoc;
+            if (manualMesOf(st) === ym) {
+                // Ajustes de este mes: el coordinador manda. El archivo solo actualiza lo que no se ajustó a mano.
+                (st.manualFields || []).forEach(f => { if (f in upd && f !== 'targetBase') { delete upd[f]; kept++; } if (f === 'metas') delete upd.metaMes; });
             } else {
-                upd.manualFields = (st.manualFields || []).filter(f => !['metas', 'metaMes', 'hc', 'kpi', 'metasAsesor'].includes(f));
-                upd.metasAsesor = null;                 // mes nuevo: la meta de cada asesor sale del reparto hasta que se ajuste a mano
-                upd.targetsAsesor = null;
+                upd.manualFields = []; upd.manualMes = null;       // ajustes de un mes anterior: se empieza de cero
+                if (storeTargetMonth(st) !== ym) { upd.metasAsesor = null; upd.targetsAsesor = null; }   // mes nuevo: la meta de cada asesor sale del reparto
             }
             Object.assign(st, upd); ops.push({ op: 'set', col: COL.stores, id: st.id, data: upd, merge: true });
         });
-        ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { target: { month, file: fileName, at: Date.now(), by: me.nombre, tiendas: ops.length } }, merge: true });
+        ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { target: { month: ym, file: fileName, at, by: me.nombre, tiendas: ops.length } }, merge: true });
         const r = await Data.batch(ops);
-        return { tiendas: ops.length - 1, kept, synced: r.synced };
+        return { tiendas: ops.length - 1, kept, synced: r.synced, month: ym };
     }
-    return { parse, match, apply };
+    return { parse, match, apply, checkMonth };
 })();
 
 // ---------- Malla de horarios ----------
@@ -391,7 +426,10 @@ const MallaFile = (() => {
                 const dias = {};
                 dates.forEach((d, j) => { if (!d || d < lo || d > hi || j === cP || j === cT) return; const v = String(r[j] ?? '').trim(); const code = DayStatus.classify(v); if (code) dias[d] = code + '|' + v.replace(/\s+/g, ' ').slice(0, 28); });
                 if (zona) { const Z = zonas[Match.N(zona)] = zonas[Match.N(zona)] || { zona, filas: 0, conDatos: 0 }; Z.filas++; if (Object.keys(dias).length) Z.conDatos++; }
-                if (Object.keys(dias).length) out.push({ sheet: sh.name, pdv, cadena: cC >= 0 ? String(r[cC] || '').trim() : '', zona, ced, promotor: ZoneData.titleCase(prom), dias });
+                // Fila de un cupo que quedó en VACANTE o RETIRADO desde cierto día hasta el final: esa persona ya no está (el nombre quedó escrito de antes)
+                const ds = Object.keys(dias).sort(); let salida = null;
+                for (let k = ds.length - 1; k >= 0; k--) { if (/^(vacante|retiro)\|/.test(dias[ds[k]])) salida = ds[k]; else break; }
+                if (Object.keys(dias).length) out.push({ sheet: sh.name, pdv, cadena: cC >= 0 ? String(r[cC] || '').trim() : '', zona, ced, promotor: ZoneData.titleCase(prom), dias, salida, fuera: !!(salida && salida <= todayStr()) });
             }
         });
         if (!out.length) throw new Error('No encontré la malla: debe tener las columnas PUNTO DE VENTA y PROMOTOR (o NOMBRE DCR) y un día por columna con fechas de este mes.');
@@ -402,29 +440,35 @@ const MallaFile = (() => {
         rows.forEach(r => { const st = Match.store(r.pdv, { cadena: r.cadena, zona: r.zona, stores: State.stores }); r.st = st && !st.deleted ? st : null; });
         return rows;
     }
-    const groupRows = rows => { const by = {}; rows.filter(r => r.st && inScope(r.st.zona)).forEach(r => { const g = by[r.st.id] = by[r.st.id] || { st: r.st, data: {}, ced: {} }; g.data[r.promotor] = { ...(g.data[r.promotor] || {}), ...r.dias }; if (r.ced) g.ced[r.promotor] = r.ced; }); return by; };
+    // Una persona sale de la malla si TODAS sus filas de esa tienda quedaron en vacante / retirado
+    const groupRows = rows => { const by = {}; rows.filter(r => r.st && inScope(r.st.zona)).forEach(r => { const g = by[r.st.id] = by[r.st.id] || { st: r.st, data: {}, ced: {}, vig: {} }; g.data[r.promotor] = { ...(g.data[r.promotor] || {}), ...r.dias }; if (r.ced) g.ced[r.promotor] = r.ced; g.vig[r.promotor] = g.vig[r.promotor] || !r.fuera; }); return by; };
+    // Personas de filas cuya tienda no se reconoció (y siguen vigentes): la malla no puede decir nada de ellas, así que no se les toca nada
+    const sinCruzarOf = rows => rows.filter(r => !r.st && !r.fuera).map(r => ({ nombre: r.promotor, cedula: r.ced || '' }));
     // Venta del mes del asesor en la tienda (data DCR cargada): define si se le guardan las 60 uds al salir
     const ventasMes = (o, n, ced) => { const Z = typeof ZoneData !== 'undefined' ? ZoneData.forStore(o.id) : null; if (!Z || (Z.month && Z.month !== todayStr().slice(0, 7))) return 0; return sum(Object.values((Z && Z.asesores) || {}).filter(x => sameAdvisor({ nombre: n, cedula: ced }, x) || nameSubset(n, x.nombre) || nameClose(n, x.nombre)).map(x => int(x.total))); };
     // Altas, reingresos, traslados y salidas de asesores que deja la malla (dry = solo para mostrar antes de aplicar)
-    function syncAdv(by, { retener = true, dry = false } = {}) {
+    function syncAdv(by, { dry = false, sinCruzar = [] } = {}) {
         const mes = todayStr().slice(0, 7), cover = new Map(), items = [], zonasMalla = new Set();
-        Object.values(by).forEach(g => { const L = Object.entries(g.data).filter(([, d]) => Object.keys(d).some(f => f.slice(0, 7) === mes)).map(([n]) => n); if (!L.length) return; cover.set(g.st.id, L); zonasMalla.add(g.st.zona); L.forEach(n => items.push({ st: g.st, nombre: n, cedula: g.ced[n] || '', src: 'malla' })); });
-        return typeof advSyncOps === 'function' ? advSyncOps(items, { mallaCover: cover, zonasMalla, retener, ventasMes, dry }) : { ops: [], log: null };
+        Object.values(by).forEach(g => {
+            const L = Object.entries(g.data).filter(([, d]) => Object.keys(d).some(f => f.slice(0, 7) === mes)).map(([n]) => n); if (!L.length) return;
+            cover.set(g.st.id, L.filter(n => g.vig[n])); zonasMalla.add(g.st.zona);          // la tienda viene en el archivo; solo cuentan los vigentes
+            L.filter(n => g.vig[n]).forEach(n => items.push({ st: g.st, nombre: n, cedula: g.ced[n] || '', src: 'malla' }));
+        });
+        return typeof advSyncOps === 'function' ? advSyncOps(items, { mallaCover: cover, zonasMalla, sinCruzar, ventasMes, dry }) : { ops: [], log: null };
     }
-    const plan = (rows, retener) => syncAdv(groupRows(rows), { retener, dry: true }).log;
-    async function apply(rows, fileName, retener = true) {
+    const plan = rows => syncAdv(groupRows(rows), { dry: true, sinCruzar: sinCruzarOf(rows) }).log;
+    async function apply(rows, fileName) {
         const by = groupRows(rows), me = State.session;
-        const ops = [], zonasCon = new Set(Object.values(by).map(g => g.st.zona));
+        const ops = [];
+        // Solo se actualizan las tiendas que trae el archivo. Las demás tiendas y zonas conservan su malla y sus asesores tal cual.
         Object.values(by).forEach(g => {
             const ds = Object.values(g.data).flatMap(o => Object.keys(o)).sort();
-            const malla = { desde: ds[0], hasta: ds[ds.length - 1], file: fileName, at: Date.now(), by: me.nombre, data: JSON.stringify(g.data), ced: JSON.stringify(g.ced) };
+            const malla = { desde: ds[0], hasta: ds[ds.length - 1], file: fileName, at: Date.now(), by: me.nombre, data: JSON.stringify(g.data), ced: JSON.stringify(g.ced), fuera: JSON.stringify(Object.keys(g.vig).filter(n => !g.vig[n])) };
             g.st.malla = malla; ops.push({ op: 'set', col: COL.stores, id: g.st.id, data: { malla, updatedAt: Date.now() }, merge: true });
         });
-        // Tiendas de una zona que vino en el archivo pero que no aparecen en él: se les quita la malla vieja
-        State.stores.filter(st => zonasCon.has(st.zona) && inScope(st.zona) && !by[st.id] && st.malla).forEach(st => { st.malla = null; ops.push({ op: 'set', col: COL.stores, id: st.id, data: { malla: null, updatedAt: Date.now() }, merge: true }); });
         // Asesores de la malla del mes: los nuevos quedan asignados a su PDV, los que reingresan se reactivan, los que cambiaron
-        // de tienda se mueven y los que ya no están en la malla de su zona salen de la app (sus ventas siguen sumando)
-        const sync = syncAdv(by, { retener });
+        // de tienda se mueven y los que ya no están en la malla de su tienda salen de la app (sus ventas siguen sumando).
+        const sync = syncAdv(by, { sinCruzar: sinCruzarOf(rows) });
         // Las tiendas que se actualizan por la malla y por los asesores van en una sola escritura
         sync.ops.forEach(o => { const prev = ops.find(x => x.col === COL.stores && x.id === o.id); if (prev) Object.assign(prev.data, o.data); else ops.push(o); });
         ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { malla: { file: fileName, at: Date.now(), by: me.nombre, tiendas: Object.keys(by).length } }, merge: true });
@@ -438,23 +482,23 @@ const MallaFile = (() => {
 registerModule('datos', (() => {
     let cargas = null, tgt = null, tgtFile = '', mal = null, malFile = '', view = null, malSheets = null;
     const me = () => State.session;
-    const nextMonth = () => { const d = parseD(todayStr()); d.setDate(1); if (int(todayStr().slice(8)) > 20) d.setMonth(d.getMonth() + 1); return dstr(d).slice(0, 7); };
     const lastTxt = c => c ? `Última carga: <b>${esc(c.file || '')}</b> · ${esc(c.by || '')} · ${c.at ? fechaHora(c.at) : ''}${c.month ? ' · mes ' + esc(mesLargo(c.month)) : ''}` : 'Aún no se ha cargado.';
 
     async function render(v) {
         view = v;
         if (canTarget() && typeof RealData !== 'undefined') { await RealData.load().catch(() => { }); if (typeof RU_MONTH !== 'undefined' && RU_MONTH) await RealData.ensure(RU_MONTH); }
-        const months = [-1, 0, 1].map(k => { const d = parseD(todayStr()); d.setDate(1); d.setMonth(d.getMonth() + k); return dstr(d).slice(0, 7); });
         v.innerHTML = `
         <section class="card">
             <h2 class="h2">Cargar datos</h2>
             <p class="mute">Aquí se carga lo que alimenta la app mes a mes y semana a semana: target y malla de horarios. Lo que se cargue lo ven al instante todos los usuarios de la zona. La venta (data plana DCR) se carga en el <b>Análisis de zona</b>.</p>
         </section>
-        ${canTarget() ? `        <section class="card up-card">
-            <div class="up-h"><span class="up-ico">🎯</span><div><h3 class="h3">Target del mes · una vez al mes</h3><p class="mute">El Excel de target (ZONA, CADENA, TIENDA, HC, ROI, TARGET y una columna por referencia). Actualiza target por referencia, HC y umbrales ROI de cada PDV de tu alcance.</p><p class="hint" id="up-tgt-last"></p></div></div>
-            <div class="row wrap end" style="gap:8px"><label class="lbl" style="margin:0">Mes del target</label><select class="input" id="up-tgt-m">${months.map(x => `<option value="${x}" ${x === nextMonth() ? 'selected' : ''}>${esc(mesLargo(x))}</option>`).join('')}</select>
+        ${canTargetLoad() ? `        <section class="card up-card">
+            <div class="up-h"><span class="up-ico">🎯</span><div><h3 class="h3">Target del mes · lo carga solo el administrador</h3><p class="mute">El Excel de target (ZONA, CADENA, TIENDA, HC, ROI, TARGET y una columna por referencia). Debe ser del <b>mes en curso (${esc(mesLargo(opMonth()))})</b>: la app lee el nombre del mes dentro del archivo y no deja cargar uno de otro mes. Los ajustes que haga cada coordinador en su zona se conservan todo el mes, aunque el archivo se vuelva a cargar.</p><p class="hint" id="up-tgt-last"></p></div></div>
+            <div class="row wrap end" style="gap:8px"><span class="pill plan">Mes: ${esc(mesLargo(opMonth()))}</span>
                 <label class="btn btn-dark">📂 Elegir Excel de target<input type="file" id="up-tgt" accept=".xlsx" hidden></label></div>
             <div id="up-tgt-out"></div>
+        </section>` : canTargetEdit() ? `        <section class="card up-card">
+            <div class="up-h"><span class="up-ico">🎯</span><div><h3 class="h3">Target del mes</h3><p class="mute">El administrador carga el Excel del target. Tú ajustas el de cada tienda de tu zona en <b>Gestión › Tiendas › ⚙️</b>: lo que ajustes queda guardado todo el mes y ninguna carga lo cambia.</p><p class="hint" id="up-tgt-last"></p></div></div>
         </section>` : ''}
         ${canMalla() ? `        <section class="card up-card">
             <div class="up-h"><span class="up-ico">🗓️</span><div><h3 class="h3">Malla de horarios · cada semana</h3><p class="mute">El Excel de la malla (todas las hojas de zona). La app toma los días de este mes: turnos, <b>compensatorios</b>, descansos, incapacidades, vacaciones y apoyos en otra tienda.</p><p class="hint" id="up-mal-last"></p></div></div>
@@ -470,39 +514,42 @@ registerModule('datos', (() => {
         if (typeof bindHistUpload === 'function') bindHistUpload(v);
         paintHoy();
         try { cargas = await Data.get(COL.config, 'cargas'); } catch (e) { cargas = null; }
-        if ($('#up-tgt-last')) $('#up-tgt-last').innerHTML = lastTxt(cargas && cargas.target);
+        if ($('#up-tgt-last')) $('#up-tgt-last').innerHTML = lastTxt(cargas && cargas.target) + (cargas && cargas.target && cargas.target.month && cargas.target.month !== opMonth() ? ' · <b class="warn-t">falta cargar el de ' + esc(mesLargo(opMonth())) + '</b>' : '');
         if ($('#up-mal-last')) $('#up-mal-last').innerHTML = lastTxt(cargas && cargas.malla);
     }
 
     // ---- Target
     async function onTarget(file) {
         if (!file) return; const out = $('#up-tgt-out'); out.innerHTML = '<p class="hint">Leyendo el archivo…</p>';
-        try { tgt = TargetFile.match(TargetFile.parse(await XL.sheets(file))); tgtFile = file.name; paintTarget(); }
+        try { tgt = TargetFile.match(TargetFile.parse(await XL.sheets(file), file.name)); tgtFile = file.name; paintTarget(); }
         catch (e) { console.error(e); out.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; }
     }
     function paintTarget() {
         const out = $('#up-tgt-out'); if (!out || !tgt) return;
-        const mine = tgt.rows.filter(r => r.st ? inScope(r.st.zona) : true);
+        const month = opMonth(), chk = TargetFile.checkMonth(tgt, month);
+        const mine = tgt.rows;
         const unm = tgt.rows.filter(r => !r.st && !r.disabled);
         const byZ = {}; mine.filter(r => r.st).forEach(r => { const z = byZ[r.st.zona] = byZ[r.st.zona] || { file: 0, now: 0, n: 0, ids: new Set() }; z.file += r.target; z.n++; if (!z.ids.has(r.st.id)) { z.ids.add(r.st.id); z.now += storeMetaMes(r.st); } });
-        const month = $('#up-tgt-m').value;
-        out.innerHTML = `<div class="up-sum"><b>${tgt.rows.length}</b> filas en «${esc(tgt.sheet)}» · <b>${mine.filter(r => r.st).length}</b> de tu alcance cruzadas · ${unm.length ? `<b class="warn-t">${unm.length} sin cruzar</b>` : 'todas cruzadas'}</div>
+        const manualIds = new Set(mine.filter(r => r.st && manualMesOf(r.st) === month && (r.st.manualFields || []).some(f => ['metas', 'metaMes', 'hc', 'kpi'].includes(f))).map(r => r.st.id));
+        out.innerHTML = `<div class="${chk.ok ? 'manual-note ok' : 'manual-note'}" style="${chk.ok ? '' : 'background:#FEE2E2;border-color:#DC2626;color:#7F1D1D'}">${chk.ok ? '✅' : '⛔'} ${esc(chk.msg)}</div>
+            ${chk.sinMes ? `<label class="remember"><input type="checkbox" id="up-tgt-ok-mes"><span>Confirmo que este archivo es de <b>${esc(mesLargo(month))}</b></span></label>` : ''}
+            <div class="up-sum"><b>${tgt.rows.length}</b> filas en «${esc(tgt.sheet)}» · <b>${mine.filter(r => r.st).length}</b> cruzadas con una tienda · ${unm.length ? `<b class="warn-t">${unm.length} sin cruzar</b>` : 'todas cruzadas'}</div>
             <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Zona</th><th>PDV</th><th>Target archivo</th><th>Target actual</th></tr></thead><tbody>
-            ${Object.entries(byZ).sort().map(([z, x]) => `<tr><td class="l"><b>${esc(z)}</b></td><td>${x.n}</td><td><b>${Math.round(x.file)}</b> <small class="mute">(${fmt1(x.file)})</small></td><td>${x.now}</td></tr>`).join('') || '<tr><td colspan="4">Ninguna fila del archivo es de tu alcance.</td></tr>'}</tbody></table></div>
+            ${Object.entries(byZ).sort().map(([z, x]) => `<tr><td class="l"><b>${esc(z)}</b></td><td>${x.n}</td><td><b>${Math.round(x.file)}</b> <small class="mute">(${fmt1(x.file)})</small></td><td>${x.now}</td></tr>`).join('') || '<tr><td colspan="4">Ninguna fila del archivo se cruzó con una tienda.</td></tr>'}</tbody></table></div>
             <details class="up-det"><summary>Ver tienda por tienda</summary><div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Archivo</th><th>PDV en la app</th><th>HC</th><th>Target</th></tr></thead><tbody>
-            ${mine.map(r => `<tr><td class="l">${esc(r.tienda)} <small class="mute">· ${esc(r.cadena)}</small></td><td class="l">${r.st ? esc(r.st.tienda) + (r.disabled ? ` <small class="mute">(recibe a ${esc(r.disabled.tienda)})</small>` : '') + (storeTargetMonth(r.st) === month && (r.st.manualFields || []).length ? ' <i class="pill man">✋ se respeta</i>' : '') : r.disabled ? `<i class="pill off">inhabilitada · se descuenta</i>` : '<i class="pill warn">sin cruzar</i>'}</td><td>${r.hc ?? '—'}</td><td>${Math.round(r.target)}</td></tr>`).join('')}</tbody></table></div></details>
-            ${unm.length ? `<p class="hint">Sin cruzar: ${unm.slice(0, 12).map(r => esc(r.tienda + ' (' + r.zona + ')')).join(', ')}${unm.length > 12 ? '…' : ''}. Si son de tu zona, revisa que la tienda exista en Gestión.</p>` : ''}
-            ${(() => { const nMan = new Set(mine.filter(r => r.st && storeTargetMonth(r.st) === month && (r.st.manualFields || []).length).map(r => r.st.id)).size; return nMan ? `<label class="remember"><input type="checkbox" id="up-tgt-force"><span>Reemplazar también lo ajustado a mano (${nMan} PDV con ✋): todo queda igual a la tabla</span></label>` : ''; })()}
-            <div class="row end" style="margin-top:10px"><button class="btn btn-primary" id="up-tgt-ok">✅ Aplicar target de ${esc(mesLargo(month))}</button></div>`;
+            ${mine.map(r => `<tr><td class="l">${esc(r.tienda)} <small class="mute">· ${esc(r.cadena)}</small></td><td class="l">${r.st ? esc(r.st.tienda) + (r.disabled ? ` <small class="mute">(recibe a ${esc(r.disabled.tienda)})</small>` : '') + (manualIds.has(r.st.id) ? ' <i class="pill man">✋ ajuste del coordinador se conserva</i>' : '') : r.disabled ? `<i class="pill off">inhabilitada · se descuenta</i>` : '<i class="pill warn">sin cruzar</i>'}</td><td>${r.hc ?? '—'}</td><td>${Math.round(r.target)}</td></tr>`).join('')}</tbody></table></div></details>
+            ${unm.length ? `<p class="hint">Sin cruzar: ${unm.slice(0, 12).map(r => esc(r.tienda + ' (' + r.zona + ')')).join(', ')}${unm.length > 12 ? '…' : ''}. Revisa que la tienda exista en Gestión.</p>` : ''}
+            ${manualIds.size ? `<p class="hint">✋ <b>${manualIds.size}</b> PDV tienen ajustes del coordinador de este mes: el target, HC o ROI que ajustó se conserva; el resto se actualiza con el archivo.</p>` : ''}
+            <div class="row end" style="margin-top:10px"><button class="btn btn-primary" id="up-tgt-ok" ${chk.ok ? '' : 'disabled'}>✅ Aplicar target de ${esc(mesLargo(month))}</button></div>`;
+        const okMes = $('#up-tgt-ok-mes'); if (okMes) okMes.onchange = () => { $('#up-tgt-ok').disabled = !okMes.checked; };
         $('#up-tgt-ok').onclick = async e => {
             if (!canWrite()) return;
-            const month = $('#up-tgt-m').value;
-            if (!await confirmBox(`Se actualizan target, HC y ROI de ${new Set(mine.filter(r => r.st).map(r => r.st.id)).size} PDV para ${mesLargo(month)}. ${Object.entries(byZ).map(([z, x]) => `${z}: ${Math.round(x.file)}`).join(' · ')}. ¿Aplicar?`, 'Aplicar')) return;
+            if (!await confirmBox(`Se carga el target de ${mesLargo(month)} en ${new Set(mine.filter(r => r.st).map(r => r.st.id)).size} PDV. ${Object.entries(byZ).map(([z, x]) => `${z}: ${Math.round(x.file)}`).join(' · ')}.${manualIds.size ? ` Los ajustes de los coordinadores (${manualIds.size} PDV) se conservan.` : ''} ¿Aplicar?`, 'Aplicar')) return;
             busy(e.currentTarget, true);
-            try { const r = await TargetFile.apply(tgt, month, tgtFile, !!($('#up-tgt-force') && $('#up-tgt-force').checked)); toast(`Target de ${mesLargo(month)} aplicado a ${r.tiendas} PDV${r.kept ? ` · ${r.kept} ajustes manuales respetados` : ''}`, 'ok', 6000); tgt = null; render(view); renderHeader(); }
+            try { const r = await TargetFile.apply(tgt, tgtFile, { confirmo: !!(okMes && okMes.checked) }); toast(`Target de ${mesLargo(r.month)} aplicado a ${r.tiendas} PDV${r.kept ? ` · ${r.kept} ajustes del coordinador respetados` : ''}`, 'ok', 6000); tgt = null; render(view); renderHeader(); }
+            catch (err) { toast(err.message || 'No se pudo aplicar el target', 'error', 7000); }
             finally { busy(e.currentTarget, false); }
         };
-        $('#up-tgt-m').onchange = paintTarget;
     }
 
     // ---- Malla
@@ -521,22 +568,25 @@ registerModule('datos', (() => {
             ${off.length ? `<p><b>Hoy no están en el PDV:</b> ${off.map(r => `${esc(r.promotor)} <small class="mute">(${esc(r.st.tienda)} · ${esc(DayStatus.CODES[r.dias[hoy].split('|')[0]].label)})</small>`).join(' · ')}</p>` : '<p class="hint">Hoy todos los asesores de tu alcance tienen turno.</p>'}
             ${unm.length ? `<p class="hint">Sin cruzar (no se reconoce la tienda): ${unm.slice(0, 10).map(r => esc(r.pdv + ' · ' + r.promotor)).join(', ')}${unm.length > 10 ? '…' : ''}</p>` : ''}
             <div id="up-mal-plan"></div>
-            <label class="chip"><input type="checkbox" id="up-mal-ret" checked><span>Guardar 60 uds en el target de la tienda por cada asesor que sale y vendió este mes</span></label>
             <div class="row end" style="margin-top:10px"><button class="btn btn-primary" id="up-mal-ok">✅ Aplicar malla</button></div>`;
         const paintPlan = () => {
-            const box = $('#up-mal-plan'); if (!box) return; let L = null; try { L = MallaFile.plan(mal, $('#up-mal-ret').checked); } catch (e) { console.warn(e); }
+            const box = $('#up-mal-plan'); if (!box) return; let L = null; try { L = MallaFile.plan(mal); } catch (e) { console.warn(e); }
             if (!L) { box.innerHTML = ''; return; }
-            const li = (t, arr) => arr.length ? `<p><b>${t} (${arr.length}):</b> ${arr.map(x => esc(typeof x === 'string' ? x : `${x.nombre} (${x.tienda}${x.vend ? ` · ${x.vend} uds este mes` : ''}${x.ret ? ` · se guardan ${x.ret} uds de target` : ''})`)).join(' · ')}</p>` : '';
+            const li = (t, arr) => arr.length ? `<p><b>${t} (${arr.length}):</b> ${arr.map(x => esc(typeof x === 'string' ? x : `${x.nombre} (${x.tienda}${x.vend ? ` · ${x.vend} uds este mes siguen sumando` : ''})`)).join(' · ')}</p>` : '';
+            const nFuera = mal.filter(r => r.fuera && r.st && inScope(r.st.zona)).length;
             box.innerHTML = `<div class="mal-plan"><h4 class="sec">👥 Asesores que quedan con esta malla</h4>
                 ${li('🆕 Nuevos', L.nuevos)}${li('↩️ Reingresan', L.reingresos)}${li('🔀 Cambian de tienda', L.movidos)}${li('✏️ Nombre corregido', L.renombrados)}
-                ${L.salen.length ? li('🚪 Salen (no están en la malla de su zona)', L.salen) + '<p class="hint">Dejan de verse en toda la app; lo que vendieron sigue sumando a la tienda y la zona. Si alguno sí sigue, después de aplicar lo restauras en Gestión › Asesores › Eliminados.</p>' : ''}
+                ${L.salen.length ? li('🚪 Salen (ya no están en la malla de su tienda)', L.salen) + '<p class="hint">Dejan de verse en toda la app; lo que vendieron sigue sumando a la tienda y la zona. El target de la tienda no cambia. Si alguno sí sigue, después de aplicar lo restauras en Gestión › Asesores › Eliminados.</p>' : ''}
+                ${nFuera ? `<p class="hint">ℹ️ ${nFuera} fila(s) de la malla están en <b>VACANTE</b> o <b>RETIRADO</b> hasta hoy: no se cuentan como asesores.</p>` : ''}
+                ${L.protegidos.length ? `<p class="hint">🛡️ No se tocó a ${L.protegidos.length} asesor(es) que aparecen en filas cuya tienda no se reconoció: ${L.protegidos.slice(0, 5).map(esc).join(', ')}${L.protegidos.length > 5 ? '…' : ''}.</p>` : ''}
+                ${L.tiendasFuera.length ? `<p class="hint">📌 ${L.tiendasFuera.length} tienda(s) de estas zonas no vienen en el archivo y se dejan como están: ${L.tiendasFuera.slice(0, 6).map(esc).join(', ')}${L.tiendasFuera.length > 6 ? '…' : ''}.</p>` : ''}
                 ${!L.nuevos.length && !L.reingresos.length && !L.movidos.length && !L.salen.length && !L.renombrados.length ? '<p class="hint">Las tiendas ya tienen los mismos asesores de la malla.</p>' : ''}</div>`;
         };
-        paintPlan(); $('#up-mal-ret').onchange = paintPlan;
+        paintPlan();
         $('#up-mal-ok').onclick = async e => {
             if (!canWrite()) return;
             busy(e.currentTarget, true);
-            try { const r = await MallaFile.apply(mal, malFile, $('#up-mal-ret').checked); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } const L = r.asesores, an = L ? [L.nuevos.length ? `${L.nuevos.length} asesor(es) nuevo(s)` : '', L.reingresos.length ? `${L.reingresos.length} reingreso(s)` : '', L.movidos.length ? `${L.movidos.length} cambio(s) de tienda` : '', L.salen.length ? `${L.salen.length} salen` : ''].filter(Boolean).join(', ') : ''; toast(`Malla aplicada en ${r.tiendas} PDV${an ? ' · ' + an : ''}${dn}`, 'ok', 8000); if (L && (L.nuevos.length || L.reingresos.length || L.movidos.length)) console.info('[Central] malla › asesores', L); mal = null; malSheets = null; render(view); }
+            try { const r = await MallaFile.apply(mal, malFile); let dn = ''; if (typeof Evals !== 'undefined' && malSheets) { try { const rows = Evals.parseDir(malSheets); if (rows.length) { const d = await Evals.saveDir(rows, malFile); dn = ` · directorio de cédulas: ${d.total} asesores de todas las zonas`; } } catch (e2) { console.warn('directorio', e2); } } const L = r.asesores, an = L ? [L.nuevos.length ? `${L.nuevos.length} asesor(es) nuevo(s)` : '', L.reingresos.length ? `${L.reingresos.length} reingreso(s)` : '', L.movidos.length ? `${L.movidos.length} cambio(s) de tienda` : '', L.salen.length ? `${L.salen.length} salen` : ''].filter(Boolean).join(', ') : ''; toast(`Malla aplicada en ${r.tiendas} PDV${an ? ' · ' + an : ''}${dn}`, 'ok', 8000); if (L && (L.nuevos.length || L.reingresos.length || L.movidos.length)) console.info('[Central] malla › asesores', L); mal = null; malSheets = null; render(view); }
             finally { busy(e.currentTarget, false); }
         };
     }

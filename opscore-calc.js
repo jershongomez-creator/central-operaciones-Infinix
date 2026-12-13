@@ -329,8 +329,13 @@ registerModule('calc', (() => {
         targets = cerrado() ? {} : loadTargets(st);
         const Z = ZoneData.forStore(st.id);
         if (Z && Z.asesores) {
-            const key = Object.keys(Z.asesores).find(k => sameName(k, asesor));
-            if (key) { units = { ...Z.asesores[key].ventas, ...tramoUnits(Z.asesores[key].drr) }; src = `data de zona del ${Z.corte} (${esc(key)})`; }
+            // Todo lo que el DCR tiene a nombre del asesor: en su tienda (con las variantes de su nombre) y en otras tiendas de la zona
+            const A = storeAdvisors(st).find(a => a.asignado && a.alias.some(n => sameName(n, asesor)));
+            if (A && ((A.total || 0) > 0 || Object.keys(A.ventas || {}).length)) {
+                units = { ...A.ventas, ...tramoUnits(A.drr) };
+                const otras = (A.otras || []).filter(o => o.total > 0);
+                src = `data DCR de la zona del ${Z.corte} (${esc(A.nombre)}${otras.length ? ' · incluye ' + otras.map(o => `${o.total} uds vendidas en ${esc(o.tienda)}`).join(', ') : ''})`;
+            }
         }
         if (!src) {
             const c = computeStore(st, closures, cerrado() ? calcYM + '-' + pad2(daysInMonth(calcYM)) : todayStr());

@@ -98,6 +98,7 @@ registerModule('m2', (() => {
         planDoc = await Data.get(COL.plans, docId());
         if (!$('#m2-rows')) return;
         rows = planDoc && planDoc.stores ? JSON.parse(JSON.stringify(planDoc.stores)) : [];
+        rows.forEach(r => { const st0 = storeById(r.storeId); if (st0) { r.metaMes = storeMetaMes(st0); r.focoMeta = int(st0.metas && st0.metas[r.focoRef]); } });     // el target siempre es el vigente de la tienda, no el de un borrador viejo
         rows.forEach(r => { r.asesores = r.asesores || []; });
         await attachVisits();
         if (planDoc && planDoc.planSentAt && fecha === todayStr() && new Date().getHours() >= 15) fase = 'cierre';
@@ -282,11 +283,11 @@ registerModule('m2', (() => {
             ${visitHTML(r)}
             ${advisorsHTML(i)}
             <div class="grid-num">
-                <label class="numcell"><span>Meta mes</span>${n(i, 'metaMes', r.metaMes)}</label>
+                <label class="numcell"><span>Meta mes</span>${n(i, 'metaMes', r.metaMes, true)}</label>
                 <label class="numcell"><span>Venta mes ${r.auto ? '🔒' : ''}</span>${n(i, 'ventaMes', r.ventaMes, r.auto)}</label>
                 <label class="numcell"><span>Und semana</span>${n(i, 'ventaSemana', r.ventaSemana)}</label>
                 <label class="numcell wide"><span>Referencia foco</span><select class="input" data-i="${i}" data-f="focoRef">${INFINIX_MODELS.map(m => `<option value="${m.key}" ${m.key === r.focoRef ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-                <label class="numcell"><span>Meta foco</span>${n(i, 'focoMeta', r.focoMeta)}</label>
+                <label class="numcell"><span>Meta foco</span>${n(i, 'focoMeta', r.focoMeta, true)}</label>
                 <label class="numcell"><span>Venta foco ${r.auto ? '🔒' : ''}</span>${n(i, 'focoVenta', r.focoVenta, r.auto)}</label>
             </div>
             <label class="lbl">Foco de la visita</label>
@@ -338,8 +339,6 @@ registerModule('m2', (() => {
         rows.forEach(r => {
             const st = storeById(r.storeId); if (!st) return;
             const upd = {};
-            if (int(r.metaMes) !== storeMetaMes(st)) upd.metaMes = Math.max(0, int(r.metaMes) - metaRetenida(st));
-            if (int(r.focoMeta) !== int(st.metas && st.metas[r.focoRef])) upd.metas = { ...(st.metas || {}), [r.focoRef]: int(r.focoMeta) };
             if (!r.auto) {
                 const prev = st.manual && st.manual.month === ym() ? st.manual.foco || {} : {};
                 upd.manual = {

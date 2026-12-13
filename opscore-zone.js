@@ -1130,7 +1130,7 @@ registerModule('zona', (() => {
             <div class="cfg-panel" data-panel="meta">
             <p class="mute">Target del mes, HC Infinix y foco de la semana de cada PDV. El target por referencia se fija en cada tienda (⚙️ Ajustes); si aquí dejas el total en 0, se usa la suma por referencia. HC en 0 = se cuentan los asesores activos. El foco en blanco se calcula solo (mayor brecha frente al target).</p>
             <div class="tbl-scroll" style="max-height:56vh"><table class="tbl compact"><thead><tr><th>PDV</th>${multi ? '<th>Zona</th>' : ''}<th>Σ ref.</th><th>Target mes</th><th>HC</th><th>Ref. foco</th><th>Foco de trabajo</th></tr></thead><tbody>
-            ${zs.map(s => `<tr><td class="l">${storeLogo(s, 'xs')} <b>${esc(s.tienda)}</b></td>${multi ? `<td><small>${esc(s.zona)}</small></td>` : ''}<td>${sum(INFINIX_MODELS.map(x => int(s.metas && s.metas[x.key]))) || '—'}</td><td><input class="input num" type="number" min="0" data-cfg="meta" data-id="${esc(s.id)}" value="${int(s.metaMes)}" ${canTarget() ? '' : 'disabled title="Solo el coordinador cambia el target"'}></td><td><input class="input num" type="number" min="0" data-cfg="hc" data-id="${esc(s.id)}" step="0.5" value="${+(s.hc && s.hc.INFINIX) || 0}" ${canTarget() ? '' : 'disabled title="Solo el coordinador cambia el HC"'}></td>
+            ${zs.map(s => `<tr><td class="l">${storeLogo(s, 'xs')} <b>${esc(s.tienda)}</b></td>${multi ? `<td><small>${esc(s.zona)}</small></td>` : ''}<td>${sum(INFINIX_MODELS.map(x => int(s.metas && s.metas[x.key]))) || '—'}</td><td><input class="input num" type="number" min="0" data-cfg="meta" data-id="${esc(s.id)}" value="${int(s.metaMes)}" ${canTargetEdit(s.zona) ? '' : 'disabled title="Solo el coordinador de la zona cambia el target"'}></td><td><input class="input num" type="number" min="0" data-cfg="hc" data-id="${esc(s.id)}" step="0.5" value="${+(s.hc && s.hc.INFINIX) || 0}" ${canTarget() ? '' : 'disabled title="Solo el coordinador cambia el HC"'}></td>
                 <td><select class="input" data-cfg="fref" data-id="${esc(s.id)}"><option value="">auto</option>${INFINIX_MODELS.map(x => `<option value="${x.key}" ${s.foco && s.foco.ref === x.key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td>
                 <td><input class="input" data-cfg="fnota" data-id="${esc(s.id)}" value="${esc(s.foco && s.foco.nota || '')}" placeholder="Ej. Movimiento de mesa"></td></tr>`).join('')}
             </tbody></table></div></div>
@@ -1161,7 +1161,7 @@ registerModule('zona', (() => {
                 const g = k => $(`[data-cfg="${k}"][data-id="${s.id}"]`, m).value;
                 const meta = int(g('meta')), hc = numf(g('hc')), fref = g('fref'), fnota = g('fnota').trim();
                 const upd = {};
-                if (canTarget() && meta !== int(s.metaMes)) upd.metaMes = meta;
+                if (canTargetEdit(s.zona) && meta !== int(s.metaMes)) upd.metaMes = meta;
                 if (canTarget() && hc !== (+(s.hc && s.hc.INFINIX) || 0)) upd.hc = { ...(s.hc || {}), INFINIX: hc };
                 if (fref !== ((s.foco && s.foco.ref) || '') || fnota !== ((s.foco && s.foco.nota) || '')) upd.foco = { ref: fref, nota: fnota, at: Date.now(), by: me().nombre };
                 // Asesores: lo desmarcado pasa a "retirado" (conserva fecha y quién lo marcó); lo marcado de nuevo vuelve a activo
