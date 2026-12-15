@@ -348,10 +348,11 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - Foto del asesor: botones **Cámara** y **Galería** (antes solo abría la cámara frontal). Quitar una foto ya la quita también en la nube.
 - Pesos: evidencias del reporte ≤ 260 KB y miniaturas ≤ 150 KB (3 caben de sobra en el documento de 1 MB), foto del asesor ≤ 60 KB, cargas administrativas ≤ 850 KB. Si algo pasa de 1 MB, la app lo dice en vez de quedarse "guardado en el teléfono".
 
-## 5ac. v1.29.0 · target por regional, reporte de accesorios y total semanal del cierre
+## 5ac. v1.29.0/1.29.1 · target por regional, reporte de accesorios y total semanal del cierre
 - **Target independiente por regional**: el coordinador (y el admin) carga el Excel del target. El coordinador solo afecta las tiendas de **su** regional (Suroccidente o Antioquia); las filas de otras regionales del mismo archivo se **ignoran** (se avisa cuántas) y no mueven nada. El admin carga todas. El último cargue queda registrado **por regional** (`config/cargas.targets`) y se ve en Cargas. Ajustes de target, HC, metas y datos de tienda: solo la regional propia (`inScope`), el admin todas. La data nacional (share real/RealData, DCR) sigue compartida.
 - **Reportes › 📦 Accesorios**: nueva tarjeta con dos vistas: *Accesorios* (XBUDS H5, XPAD 30E, GT 5 PRO por tienda, ranking mejor→peor, ACC x 100 EQ.) y *Global* (equipos + accesorios). Filtrable por cadena. Por tienda se toma lo mayor entre la data DCR y lo cargado en los cierres. El reporte de Equipos no cambia.
 - **Cierre · total de la semana**: el formulario muestra "Semana (lunes a este día): Infinix · Competencia · Tienda" con el detalle por marca. En Reportes/Cierres (m4) la venta semanal ya no pierde la competencia cuando hay data DCR (`w.total = inf + comp`).
+- **v1.29.1 · tipografía**: la app y todos los reportes usan IBM Plex Sans incluida en `fonts/` (no depende de la fuente del equipo), con números de ancho fijo. El 1 lleva base y el 7 se distingue claramente (antes se confundían en las imágenes). Se precarga en el service worker y el exportador espera a que cargue antes de dibujar.
 - Pruebas: `t66_regionales.js`, `t67_reportes.js`, `t68_cierre_comp.js`.
 
 ## 5ab. v1.28.0 · estabilización del target, la malla y los asesores

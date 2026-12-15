@@ -1,3 +1,7 @@
+@font-face { font-family: 'Plex'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/plex-400.woff2') format('woff2'); }
+@font-face { font-family: 'Plex'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/plex-500.woff2') format('woff2'); }
+@font-face { font-family: 'Plex'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/plex-600.woff2') format('woff2'); }
+@font-face { font-family: 'Plex'; font-style: normal; font-weight: 700 800; font-display: swap; src: url('fonts/plex-700.woff2') format('woff2'); }
 /* ============================================================================
    INFINIX OPSCORE · TEMA BLANCO CORPORATIVO
    Fondo #FFFFFF · tarjetas #F8FAFC · bordes #E2E8F0 · texto #0F172A · verde #00C853
@@ -6,10 +10,11 @@
     --bg: #FFFFFF; --card: #F8FAFC; --line: #E2E8F0; --ink: #0F172A; --mute: #64748B;
     --green: #00C853; --green2: #10B981; --green-d: #047857; --green-l: #DCFCE7;
     --amber: #F59E0B; --amber-l: #FEF3C7; --red: #DC2626; --red-l: #FEE2E2;
-    --r: 14px; --font: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --r: 14px; --font: 'Plex', 'IBM Plex Sans', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; font-variant-numeric: lining-nums; }
+.rp, .rp table, .gv, .fa { font-variant-numeric: lining-nums tabular-nums; font-feature-settings: 'tnum' 1, 'lnum' 1; }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.45; }
 body.no-scroll { overflow: hidden; }
 [hidden] { display: none !important; }

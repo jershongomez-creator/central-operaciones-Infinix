@@ -1808,6 +1808,7 @@ const Exporter = {
         return Math.max(1, Math.round(sc * 100) / 100);
     },
     async ready(el) {
+        if (document.fonts) { try { await Promise.all([400, 500, 600, 700, 800].map(w => document.fonts.load(`${w} 14px Plex`, '0123456789'))); await document.fonts.ready; } catch (e) { } }   // la tipografía propia debe estar lista antes de dibujar la imagen
         await Promise.all($$('img', el).map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; })));
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
