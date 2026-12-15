@@ -1,7 +1,7 @@
 // Central de Operaciones (Infinix) · Service Worker
 // App shell: red primero (para que las actualizaciones lleguen) con respaldo en caché.
 // Imágenes y librerías CDN: caché primero. Firestore nunca se intercepta.
-const CACHE_NAME = 'infinix-opscore-v55';
+const CACHE_NAME = 'infinix-opscore-v56';
 const SHELL = [
   './', './index.html', './manifest.json', './opscore.css', './fonts/plex-400.woff2', './fonts/plex-500.woff2', './fonts/plex-600.woff2', './fonts/plex-700.woff2', './icon-192.png', './icon-512.png', './favicon-32.png', './apple-touch-icon.png',
   './opscore-assets.js', './opscore-config.js', './opscore-core.js', './opscore-m1.js', './opscore-m2.js',

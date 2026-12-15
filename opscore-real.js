@@ -26,6 +26,11 @@ const CORBETA_UN = {
     KTMOS: 'KTRONIX MOSQUERA', KTNQS: 'KTRONIX NQS', KTSAL: 'KTRONIX SALITRE', KTSOA: 'KTRONIX SOACHA', KTSBA: 'KTRONIX SUBA', KTTIT: 'KTRONIX TITAN', KTTUN: 'KTRONIX TUNJA', KTUNO: 'KTRONIX UNICENTRO',
     KTVIL: 'KTRONIX VILLAVICENCIO', KTBAR: 'KTRONIX BARRANQUILLA', KTCTG: 'KTRONIX CARTAGENA'
 };
+// Cencosud (archivo "VENTA CENCO SEMANA N"): el proveedor es el DISTRIBUIDOR, no la marca (Impresistem tiene dos códigos: Xiaomi y Tecno).
+// Código de tienda de Cencosud (columna "Tienda Grupo ID") → nombre de la tienda en la app. J. = Jumbo, M. = Metro.
+const CENCO_COD = { 23: 'JUMBO DE LA 65', 84: 'JUMBO MEGA MALL', 81: 'METRO VENTURA', 13: 'JUMBO VALLE DE LILI' };
+// Marca por código de proveedor, solo como respaldo cuando la descripción no nombra la marca
+const CENCO_PROV = { 109593: 'MOTOROLA', 116792: 'REALME', 117652: 'INFINIX', 114308: 'XIAOMI', 114615: 'TECNO', 109602: 'SAMSUNG', 115753: 'VIVO', 117365: 'APPLE' };
 const realChainLogo = (k, l, cls) => k === 'corbeta' ? `<span class="row" style="gap:4px;flex-wrap:nowrap">${chainLogo('alkosto', 'Alkosto', cls)}${chainLogo('ktronix', 'Ktronix', cls)}</span>` : chainLogo(k, l, cls);
 
 const RealData = (() => {
@@ -70,7 +75,68 @@ const RealData = (() => {
     // Unidades = "# Unidades Totales" (las devoluciones vienen negativas y se restan). Día = columna "Dia".
     // Se suman todos los tipos de transacción (tienda, kioscos, app, Exito.com, Rappi…): todo es venta de la tienda.
     const STORE_RE = /NOMBRE TIENDA|DEPENDENCIA|TIENDA|ALMACEN|PDV|PUNTO DE VENTA|PUNTO|SUCURSAL|LOCAL|STORE|^UN$/;
+    // ---------- Cencosud ----------
+    const cN = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+    const ACC_STOP = new Set('USB TIPO BT LED SPEAKER AUDIFONO AUDIFONOS CABLE LIGHTNING TYPE MIC SMART WIFI BLACK WHITE PRO MAX MINI LITE PLUS NEO PARA CON SIN TABLET'.split(' '));
+    // Marca de un accesorio: la palabra en MAYÚSCULAS de la descripción ("Speaker JALTECH bt 16w"); si no hay, el proveedor
+    function accBrand(d, prov) {
+        const m = String(d).match(/^\s*(Tablet|Ipad|Macbook)\s+(\S+)/i);
+        if (m) return /^(IPAD|MACBOOK)$/i.test(m[1]) ? 'APPLE' : cN(m[2]);
+        const t = (String(d).match(/[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9]{2,}/g) || []).map(cN).find(w => w && !ACC_STOP.has(w) && !/^[A-Z]{1,3}\d/.test(w));
+        return t || cN(prov).replace(/\b(S A S|S A|SAS|LTDA|COLOMBIA|SOLUCIONES|IMPORTACION|SUCURSAL|CO)\b/g, ' ').trim().split(' ')[0] || 'OTROS';
+    }
+    const accRef = (d, marca) => cN(String(d).replace(/^\s*(Tablet|Ipad|Macbook)\s+/i, '').replace(/(\s\d{1,2}\s*[+\/]\s*)?\d+\s*(GB|TB)\b.*$/i, '')).split(' ').filter(w => w && w !== marca).join(' ').replace(COLORS, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const titulo = v => String(v || '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+    const accCat = (d, fam) => /^\s*(TABLET|IPAD)\b/i.test(d) ? 'Tablets' : /^\s*MACBOOK/i.test(d) ? 'Computadores' : /PROTECTOR|ESTUCHE|FUNDA/.test(cN(fam)) ? 'Protectores y estuches' : /SONIDO|AUDIO|AUDIFON|PARLANTE/.test(cN(fam)) ? 'Audio y sonido' : titulo(fam) || 'Otros accesorios';
+    const cencoStore = (cod, nombre) => CENCO_COD[+cod] || String(nombre ?? '').replace(/^\s*\d+\s*-\s*/, '').replace(/^J\.\s*/i, 'JUMBO ').replace(/^M\.\s*/i, 'METRO ').trim().toUpperCase();
+    const isWebStore = nombre => /E-?COMMERCE|\.COM\b|\bWEB\b|VIRTUAL/i.test(String(nombre ?? ''));
+    // "SEMANA 49" → '2026-12|W49' (la semana cuenta en el mes de su jueves; el año es el más cercano a hoy)
+    function cencoWeek(txt) {
+        const n = +(String(txt ?? '').match(/\d+/) || [0])[0]; if (!n || n > 53) return '';
+        const hoy = todayStr(), thu = y => { const j4 = parseD(`${y}-01-04`); return addDays(addDays(`${y}-01-04`, -((j4.getDay() + 6) % 7)), (n - 1) * 7 + 3); };
+        let t = thu(+hoy.slice(0, 4)); if (t > addDays(hoy, 45)) t = thu(+hoy.slice(0, 4) - 1);
+        return `${t.slice(0, 7)}|W${pad2(n)}`;
+    }
+    // Una fila por tienda × proveedor × producto. Celulares = Telefonía con descripción "Cel…" (reacondicionados incluidos);
+    // accesorios y tablets van aparte (acc); lo vendido por e-commerce se marca web (no pertenece a ninguna tienda).
+    function parseCenco(sheets) {
+        for (const sh of sheets.slice().sort((a, b) => b.rows.length - a.rows.length)) {
+            let hi = -1;
+            for (let i = 0; i < Math.min(30, sh.rows.length); i++) { const H = (sh.rows[i] || []).map(cN); if (H.some(h => /^TIENDA GRUPO ID/.test(h)) && H.some(h => /^PRODUCTO DESC/.test(h)) && H.some(h => /^VENTA UNIDADES/.test(h))) { hi = i; break; } }
+            if (hi < 0) continue;
+            const H = sh.rows[hi].map(cN), ix = re => H.findIndex(h => re.test(h));
+            const c = { sem: ix(/^SEMANA$/), cod: ix(/^TIENDA GRUPO ID/), tn: ix(/^TIENDA GRUPO DESC/), sec: ix(/^SECCION/), pcod: ix(/^PROVEEDOR COD/), prov: ix(/^PROVEEDOR DESC/), fam: ix(/^FAMILIA DESC/), desc: ix(/^PRODUCTO DESC/), q: ix(/^VENTA UNIDADES/) };
+            if (c.cod < 0 || c.desc < 0 || c.q < 0 || c.sec < 0) continue;
+            const rows = [], acc = [], memo = new Map(); let reac = 0, devol = 0, fueraGar = 0, fileWk = '';
+            for (let i = hi + 1; i < sh.rows.length; i++) {
+                const r = sh.rows[i] || [], cod = r[c.cod]; if (cod === '' || cod == null || /^TOTAL/i.test(String(cod))) continue;
+                const q = Math.round(XL.num(r[c.q])); if (!q) continue;
+                const sec = cN(r[c.sec]), d = String(r[c.desc] ?? '').trim(), fam = String(r[c.fam] ?? ''), prov = String(r[c.prov] ?? '');
+                const nombre = c.tn >= 0 ? r[c.tn] : '', web = isWebStore(nombre), tienda = web ? 'E-COMMERCE' : cencoStore(cod, nombre);
+                if (!fileWk && c.sem >= 0) fileWk = cencoWeek(r[c.sem]);
+                const wk = (c.sem >= 0 && cencoWeek(r[c.sem])) || fileWk;
+                const esTel = /TELEFON/.test(sec), esCel = esTel && /^\s*CEL(ULAR)?\b/i.test(d);
+                if (esCel) {
+                    const reacond = /REACOND/i.test(d); if (reacond) reac += q; if (q < 0) devol++;
+                    const mk = d + '|' + r[c.pcod]; let x = memo.get(mk);
+                    if (!x) { const marca = brandWord(d) || CENCO_PROV[+r[c.pcod]] || (prov && supplierBrand(prov)) || brandOf(d); x = { marca, ref: refName(d.replace(/[-\s]*reacond\w*/i, ''), marca) + (reacond ? ' (REAC.)' : '') }; memo.set(mk, x); }
+                    rows.push({ tienda, marca: x.marca, q, fecha: '', ref: x.ref, web, wk });
+                    continue;
+                }
+                const tablet = /^\s*(TABLET|IPAD)\b/i.test(d);
+                if (/GARANTIA/.test(cN(fam))) { if (esTel) fueraGar += q; continue; }                     // las garantías extendidas son servicios, no accesorios
+                if (!(esTel || (/OFIMATICA/.test(sec) && tablet))) continue;
+                const marca = accBrand(d, prov);
+                acc.push({ tienda, marca, cat: accCat(d, fam), ref: accRef(d, marca) || accCat(d, fam), q, web, wk });
+            }
+            if (!rows.length && !acc.length) throw new Error('No encontré celulares ni accesorios en el archivo de Cencosud.');
+            const cols = { tienda: 'Tienda Grupo ID + nombre (J. = Jumbo, M. = Metro)', marca: 'descripción del producto (el proveedor es el distribuidor, no la marca)', modelo: 'Producto DESC_LARGA', unidades: 'Venta Unidades Q' };
+            return { chain: 'cencosud', sheet: sh.name, rows, acc, tx: {}, cols, devol, desde: '', hasta: '', formato: 'filas por producto (Cencosud)', conRef: true, fileWk, reac, fueraGar, cenco: true };
+        }
+        return null;
+    }
     function parse(sheets, chainKey) {
+        if (chainKey === 'cencosud') { const C = parseCenco(sheets); if (C) return C; }
         const sh = sheets.slice().sort((a, b) => b.rows.length - a.rows.length)[0]; if (!sh) throw new Error('El archivo no tiene datos.');
         let hi = -1;
         for (let i = 0; i < Math.min(30, sh.rows.length); i++) {
@@ -145,12 +211,12 @@ const RealData = (() => {
     function forWeek(P, ym, w) {
         const R = weekDates(ym, w), fechas = P.rows.map(r => r.fecha).filter(Boolean).sort();
         const fileWks = [...new Set(fechas.map(wkKey))].filter(k => k !== 'MES').sort();
-        return { ...P, rows: P.rows.map(r => ({ ...r, wk: `${ym}|${w}` })), slot: { ym, w, ...R, dated: !!fechas.length, fdesde: fechas[0] || '', fhasta: fechas[fechas.length - 1] || '', fileWks, otras: [] } };
+        return { ...P, rows: P.rows.map(r => ({ ...r, wk: `${ym}|${w}` })), acc: (P.acc || []).map(r => ({ ...r, wk: `${ym}|${w}` })), slot: { ym, w, ...R, dated: !!fechas.length, fdesde: fechas[0] || '', fhasta: fechas[fechas.length - 1] || '', fileWks, otras: [] } };
     }
     function match(P) {
         const keys = REAL_POOL[P.chain] || (['alkosto', 'ktronix'].includes(P.chain) ? REAL_POOL.corbeta : [P.chain]);
         const pool = State.stores.filter(s => keys.includes(normLogoKey(s.logoKey)));
-        const names = [...new Set(P.rows.map(r => r.tienda))], cache = {}, taken = new Set();
+        const names = [...new Set(P.rows.concat(P.acc || []).filter(r => !r.web).map(r => r.tienda))], cache = {}, taken = new Set();
         names.forEach(n => { const st = pool.find(s => N(s.tienda) === N(n) || (s.usuario && N(s.usuario) === N(n))); if (st) { cache[n] = st; taken.add(st.id); } });
         names.forEach(n => {
             if (cache[n]) return;
@@ -158,19 +224,39 @@ const RealData = (() => {
             cache[n] = bs >= 80 && !(Match.ghost && INACTIVE_STORES.some(g => keys.includes(normLogoKey(g.logoKey)) && Match.score(n, g) >= bs)) ? b : null; if (cache[n]) taken.add(cache[n].id);
         });
         const stores = {}, refs = {}, unm = {}, weeks = {};
-        P.rows.forEach(r => {
-            const st = cache[r.tienda];
-            if (!st) { unm[r.tienda] = (unm[r.tienda] || 0) + r.q; return; }
-            const S = stores[st.id] = stores[st.id] || {}; S[r.marca] = (S[r.marca] || 0) + r.q;
+        const wkOf = r => {
             const k = r.wk || wkKey(r.fecha), rg = r.wk ? weekDates(r.wk.slice(0, 7), r.wk.slice(8)) : null;
             const W = weeks[k] = weeks[k] || { desde: rg ? rg.desde : r.fecha, hasta: rg ? rg.hasta : r.fecha, stores: {}, refs: {} };
             if (!rg && r.fecha && (!W.desde || r.fecha < W.desde)) W.desde = r.fecha; if (!rg && r.fecha && r.fecha > W.hasta) W.hasta = r.fecha;
+            return W;
+        };
+        const webOf = W => W.web = W.web || { marcas: {}, refs: {}, acc: {}, accRefs: {} };
+        const put = (o, k, q) => { o[k] = (o[k] || 0) + q; };
+        P.rows.forEach(r => {
+            if (r.web) { const X = webOf(wkOf(r)); put(X.marcas, r.marca, r.q); if (r.ref) put(X.refs, `${r.marca}|${r.ref}`, r.q); return; }       // e-commerce: no pertenece a ninguna tienda
+            const st = cache[r.tienda];
+            if (!st) { unm[r.tienda] = (unm[r.tienda] || 0) + r.q; return; }
+            const S = stores[st.id] = stores[st.id] || {}; S[r.marca] = (S[r.marca] || 0) + r.q;
+            const W = wkOf(r);
             const WS = W.stores[st.id] = W.stores[st.id] || {}; WS[r.marca] = (WS[r.marca] || 0) + r.q;
             if (r.ref) {
                 const rk = `${r.marca}|${r.ref}`, R = refs[st.id] = refs[st.id] || {}; R[rk] = (R[rk] || 0) + r.q;
                 const WR = W.refs[st.id] = W.refs[st.id] || {}; WR[rk] = (WR[rk] || 0) + r.q;
             }
         });
+        // Accesorios y tablets: aparte de los celulares (no entran al share)
+        let accFuera = 0;
+        (P.acc || []).forEach(r => {
+            const W = wkOf(r);
+            if (r.web) { const X = webOf(W); put(X.acc, `${r.marca}|${r.cat}`, r.q); put(X.accRefs, `${r.marca}|${r.cat}|${r.ref}`, r.q); return; }
+            const st = cache[r.tienda]; if (!st) { accFuera += r.q; return; }
+            const A = W.acc = W.acc || { stores: {}, refs: {} };
+            put(A.stores[st.id] = A.stores[st.id] || {}, `${r.marca}|${r.cat}`, r.q); put(A.refs[st.id] = A.refs[st.id] || {}, `${r.marca}|${r.cat}|${r.ref}`, r.q);
+        });
+        P.accFuera = accFuera;
+        P.accUds = sum(Object.values(weeks).flatMap(W => W.acc ? Object.values(W.acc.stores).map(m => sum(Object.values(m))) : []));
+        P.webUds = sum(Object.values(weeks).map(W => W.web ? sum(Object.values(W.web.marcas)) : 0));
+        P.webAcc = sum(Object.values(weeks).map(W => W.web ? sum(Object.values(W.web.acc)) : 0));
         P.stores = stores; P.refs = refs; P.unmatched = unm; P.weeks = weeks;
         P.fuera = Object.keys(unm).length; P.sumFuera = sum(Object.values(unm));
         return P;
@@ -178,6 +264,7 @@ const RealData = (() => {
     const docId = (chain, ym) => `real_${chain}_${ym}`;
     let cache = {}, loaded = {};
     const trimRefs = (R, n) => { const o = {}; Object.entries(R || {}).forEach(([id, M]) => { o[id] = Object.fromEntries(Object.entries(M).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, n)); }); return o; };
+    const topN = (m, n) => Object.fromEntries(Object.entries(m || {}).filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1]).slice(0, n));
     const addMap = (a, b) => { Object.entries(b || {}).forEach(([k, v]) => { a[k] = (a[k] || 0) + v; }); return a; };
     // Suma de las semanas guardadas del mes (lo que se ve con "Mes completo")
     function rollup(doc) {
@@ -188,6 +275,14 @@ const RealData = (() => {
             if (W.desde && (!desde || W.desde < desde)) desde = W.desde; if (W.hasta && W.hasta > hasta) hasta = W.hasta;
         });
         doc.stores = stores; doc.refs = trimRefs(refs, 60); doc.desde = desde || doc.desde; doc.hasta = hasta || doc.hasta;
+        // Accesorios y e-commerce: se suman igual que las marcas, pero quedan aparte
+        const acc = { stores: {}, refs: {} }, web = { marcas: {}, refs: {}, acc: {}, accRefs: {} }; let hAcc = false, hWeb = false;
+        Object.values(doc.weeks || {}).forEach(W => {
+            if (W.acc) { hAcc = true; Object.entries(W.acc.stores || {}).forEach(([id, M]) => { acc.stores[id] = addMap(acc.stores[id] || {}, M); }); Object.entries(W.acc.refs || {}).forEach(([id, M]) => { acc.refs[id] = addMap(acc.refs[id] || {}, M); }); }
+            if (W.web) { hWeb = true; ['marcas', 'refs', 'acc', 'accRefs'].forEach(k => addMap(web[k], W.web[k])); }
+        });
+        if (hAcc) doc.acc = { stores: acc.stores, refs: trimRefs(acc.refs, 40) }; else delete doc.acc;
+        if (hWeb) doc.web = { ...web, refs: topN(web.refs, 40), accRefs: topN(web.accRefs, 40) }; else delete doc.web;
         return doc;
     }
     // Guardar: la data se acumula por semana. Cargar la semana 16 al 22 no borra la del 9 al 15; recargar una semana la reemplaza.
@@ -195,7 +290,7 @@ const RealData = (() => {
         const s = State.session || {}, by = s.nombre || '', at = Date.now();
         const W = P.weeks && Object.keys(P.weeks).length ? P.weeks : { MES: { desde, hasta, stores: P.stores, refs: P.refs } };
         const byMonth = {};
-        Object.entries(W).forEach(([k, w]) => { const m = k === 'MES' ? monthDef : k.slice(0, 7); (byMonth[m] = byMonth[m] || {})[k === 'MES' ? 'MES' : k.slice(8)] = { ...w, refs: trimRefs(w.refs, 40), file: fileName, by, at }; });
+        Object.entries(W).forEach(([k, w]) => { const m = k === 'MES' ? monthDef : k.slice(0, 7); (byMonth[m] = byMonth[m] || {})[k === 'MES' ? 'MES' : k.slice(8)] = { ...w, refs: trimRefs(w.refs, 40), ...(w.acc ? { acc: { stores: w.acc.stores, refs: trimRefs(w.acc.refs, 25) } } : {}), ...(w.web ? { web: { ...w.web, refs: topN(w.web.refs, 40), accRefs: topN(w.web.accRefs, 40) } } : {}), file: fileName, by, at }; });
         const ids = [];
         for (const [month, weeks] of Object.entries(byMonth)) {
             const id = docId(P.chain, month);
@@ -240,6 +335,22 @@ const RealData = (() => {
         if (wk) { const w = D.weeks[wk]; return { marcas: w.stores[st.id], refs: (w.refs || {})[st.id] || {}, desde: w.desde, hasta: w.hasta, file: w.file, by: w.by, at: w.at, chain: D.chain }; }
         return { marcas: D.stores[st.id], refs: (D.refs || {})[st.id] || {}, desde: D.desde, hasta: D.hasta, file: D.file, by: D.by, at: D.at, chain: D.chain };
     }
+    // Accesorios y tablets de una tienda (aparte de los celulares): { 'MARCA|Categoría': uds } y referencias
+    function accOf(st, month, wk) {
+        month = month || todayStr().slice(0, 7);
+        const D = docsFor(month).filter(d => wk ? d.weeks && d.weeks[wk] && d.weeks[wk].acc && d.weeks[wk].acc.stores[st.id] : d.acc && d.acc.stores && d.acc.stores[st.id]).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+        if (!D) return null; const A = wk ? D.weeks[wk].acc : D.acc;
+        return { items: A.stores[st.id], refs: (A.refs || {})[st.id] || {}, chain: D.chain };
+    }
+    // Ventas por e-commerce (.com) del mes o de una semana: no pertenecen a ninguna tienda
+    function webOf(month, wk) {
+        month = month || todayStr().slice(0, 7);
+        const D = docsFor(month).filter(d => wk ? d.weeks && d.weeks[wk] && d.weeks[wk].web : d.web); if (!D.length) return null;
+        const out = { marcas: {}, refs: {}, acc: {}, accRefs: {}, chains: [], files: [] };
+        D.forEach(d => { const X = wk ? d.weeks[wk].web : d.web; ['marcas', 'refs', 'acc', 'accRefs'].forEach(k => addMap(out[k], X[k])); out.chains.push(d.chain); out.files.push(wk ? d.weeks[wk].file : d.file); });
+        out.tot = sum(Object.values(out.marcas)); out.accTot = sum(Object.values(out.acc));
+        return out.tot || out.accTot ? out : null;
+    }
     // Share, participación y puesto: data real primero; si no hay, el reporte de los asesores (cierres)
     function shareOf(marcas) {
         const tot = sum(Object.values(marcas || {})), inf = int((marcas || {}).INFINIX);
@@ -267,7 +378,7 @@ const RealData = (() => {
         });
         return [{ name: `Modelo de datos · DEVICES (${T.n} ventas, ${fuera} accesorios/no exitosas fuera)`, rows, model: true }];
     }
-    return { parse, match, save, removeWeek, load, ensure, forStore, shareOf, docsFor, weeksOf, weekRange, brandOf, refName, weekDates, monthWeeks, forWeek, wkKey, fromModel };
+    return { parse, match, save, removeWeek, load, ensure, forStore, accOf, webOf, shareOf, docsFor, weeksOf, weekRange, brandOf, refName, weekDates, monthWeeks, forWeek, wkKey, fromModel };
 })();
 
 // Lo que más vende cada marca en una tienda (data real): para comparativos, role play y focos de ataque
@@ -361,7 +472,7 @@ async function onRealFile(chain, file, after, slot) {
 }
 function onRealParsed(out, chain, P, file, after, slot, month, P0, allWks) {
     if (!P.stores) P = RealData.match(P);
-    const tot = sum(P.rows.map(r => r.q)), unm = Object.entries(P.unmatched || {});
+    const tot = sum(P.rows.filter(r => !r.web).map(r => r.q)), unm = Object.entries(P.unmatched || {});
     const inf = sum(Object.values(P.stores).map(s => int(s.INFINIX))), all = sum(Object.values(P.stores).map(s => sum(Object.values(s))));
     const porCadena = chain === 'corbeta' ? ['alkosto', 'ktronix'].map(k => `${CHAINS[k].name} ${Object.keys(P.stores).filter(id => normLogoKey((storeById(id) || {}).logoKey) === k).length}`).join(' · ') : '';
     const wks = Object.entries(P.weeks || {}).filter(([k]) => k !== 'MES').sort();
@@ -369,9 +480,13 @@ function onRealParsed(out, chain, P, file, after, slot, month, P0, allWks) {
     const mineA = RealData.shareOf(mine.reduce((m, st) => { Object.entries(P.stores[st.id]).forEach(([b, v]) => { m[b] = (m[b] || 0) + v; }); return m; }, {}));
     const otras = slot && P.slot ? P.slot.otras : [];
     const wkLbl = ([k, w]) => `<b>${esc(k.slice(8))}</b> (${int(w.desde.slice(8))} al ${int(w.hasta.slice(8))} ${MESES[+w.hasta.slice(5, 7) - 1]})`;
-    out.innerHTML = `<div class="up-sum"><b>${esc((REAL_CHAINS.find(c => c[0] === chain) || [])[1])}</b>${slot ? ` · <b class="rl-slot">${esc(slot.w)}</b>` : ''} · ${P.rows.length} filas de celulares (${esc(P.formato)}) · ${tot} uds
+    out.innerHTML = `<div class="up-sum"><b>${esc((REAL_CHAINS.find(c => c[0] === chain) || [])[1])}</b>${slot ? ` · <b class="rl-slot">${esc(slot.w)}</b>` : ''} · ${P.rows.filter(x => !x.web).length} filas de celulares (${esc(P.formato)}) · ${tot} uds
         <div class="rl-cols"><span>🏬 Tienda: <b>${esc(P.cols.tienda || '—')}</b></span><span>🏷️ Marca: <b>${esc(P.cols.marca || 'por nombre del modelo')}</b></span><span>📱 Modelo: <b>${esc(P.cols.modelo || '—')}</b></span><span>🔢 Unidades: <b>${esc(P.cols.unidades || '1 por fila')}</b></span><span>📅 Día: <b>${esc(P.cols.fecha || '—')}</b></span></div>
         <p>✅ <b>${Object.keys(P.stores).length}</b> tiendas de la app cruzadas${porCadena ? ` (${esc(porCadena)})` : ''}${P.conRef ? ' · con referencias por modelo' : ''} · ${all} uds · share Infinix <b>${all ? Math.round(inf / all * 100) : 0}%</b>${mine.length && mine.length < Object.keys(P.stores).length ? ` · tu alcance: ${mine.length} tiendas, share <b>${mineA.share == null ? '—' : Math.round(mineA.share * 100) + '%'}</b>` : ''}</p>
+        ${P.cenco ? `<p class="hint">♻️ ${P.reac ? `Incluye <b>${P.reac}</b> celulares reacondicionados (se ven como "(REAC.)").` : 'Sin celulares reacondicionados.'} Marca por la descripción del producto (el proveedor es el distribuidor).</p>
+        ${P.accUds || P.accFuera ? `<p>📦 <b>Accesorios y tablets</b>: ${P.accUds} uds en tus tiendas${P.accFuera ? ` (${P.accFuera} más en tiendas que no están en la app)` : ''}. Se guardan <b>aparte</b>, no entran al share de celulares.</p>` : ''}
+        ${P.webUds || P.webAcc ? `<p>🌐 <b>E-commerce (.com)</b>: ${P.webUds} celulares y ${P.webAcc} accesorios despachados por la página. No pertenecen a ninguna tienda: se guardan <b>aparte</b> y no entran al share por tienda.</p>` : ''}
+        ${slot && P.fileWk && P.fileWk !== `${slot.ym}|${slot.w}` ? `<p class="err">⚠️ El archivo dice <b>${esc(P.fileWk.slice(8))}</b> pero lo estás cargando en <b>${esc(slot.w)}</b>. Si es la semana equivocada, cierra esto y usa el botón de ${esc(P.fileWk.slice(8))}.</p>` : ''}` : ''}
         ${wks.length ? `<p>📅 ${slot ? 'Se guarda en' : 'Semanas en el archivo'}: ${wks.map(wkLbl).join(', ')}.${slot && P.slot && !P.slot.dated ? ' El archivo no trae fechas: todo cuenta en esta semana.' : ' Cada semana se guarda aparte: cargar otra no borra esta.'}</p>` : ''}
         ${slot && P.slot && P.slot.dated && (P.slot.fileWks.length !== 1 || P.slot.fileWks[0] !== `${slot.ym}|${slot.w}`) ? `<p class="hint">ℹ️ El archivo trae ventas del ${int(P.slot.fdesde.slice(8))} ${MESES[+P.slot.fdesde.slice(5, 7) - 1].slice(0, 3)} al ${int(P.slot.fhasta.slice(8))} ${MESES[+P.slot.fhasta.slice(5, 7) - 1].slice(0, 3)} (${P.slot.fileWks.map(k => esc(k.slice(8))).join(', ')}); como lo cargaste en <b>${esc(slot.w)}</b>, todo queda en ${esc(slot.w)}.${P.slot.fileWks.length > 1 ? ' Si prefieres repartirlo por fecha, usa “Guardar por fechas”.' : ''}</p>` : ''}
         ${otras.length ? `<p class="hint">El archivo también trae ${otras.map(k => esc(k.slice(8))).join(', ')}: aquí solo se guarda ${esc(slot.w)}. Para guardarlas todas usa el botón de abajo.</p>` : ''}
@@ -463,6 +578,7 @@ async function paintRealShare(box, stores, label) {
         const evo = evoMonths.flatMap(m => RealData.weeksOf(m).map(w => ({ m, w, A: aggW(m, w) }))).filter(e => e.A.tot);
         evo.forEach((e, i) => { const p = evo[i - 1]; e.dShare = p && e.A.share != null && p.A.share != null ? Math.round((e.A.share - p.A.share) * 1000) / 10 : null; e.dInf = p && p.A.inf ? (e.A.inf - p.A.inf) / p.A.inf : null; const L = aggW(shiftM(e.m, -12), e.w); e.ly = L.tot ? L : null; e.dLy = e.ly && e.ly.inf ? (e.A.inf - e.ly.inf) / e.ly.inf : null; });
         const evSel = RS.rwk ? evo.find(e => e.w === RS.rwk && e.m === month) : null;
+        const AC = accAgg(Ls.map(x => x.st), month, RS.rwk), WB = !RS.tienda && (!RS.cadena || RS.cadena === 'cencosud') ? RealData.webOf(month, RS.rwk) : null;
         if (!A.tot) { box.innerHTML = rsFiltersHTML(L) + wkSel + `<div class="card empty" style="margin-top:10px">${RealData.docsFor(month).length ? 'No hay data real para este filtro.' : 'Aún no hay data real este mes. La carga el coordinador en <b>Cargar datos › Data real por cadena</b>.'} Lo que reportan los asesores en sus cierres está en <b>⚔️ Infinix vs competencia</b>.</div>`; rsBind(box, paint); bindWk(); return; }
         box.innerHTML = `
         ${rsFiltersHTML(L)}${wkSel}
@@ -497,6 +613,7 @@ async function paintRealShare(box, stores, label) {
         <details class="card acc"><summary><span>🎯 Focos de ataque para tus visitas</span></summary>
             <ol class="vs-atk">${atk.map(a => `<li><b>${esc(a.ref)}</b> <small>${esc(a.marca)} · ${a.q} uds</small><br>${esc(a.txt)}</li>`).join('')}</ol>
             <p class="hint">Estos focos salen solos en el plan de trabajo de cada tienda.</p></details>` : `<p class="hint">El archivo de data real cargado no trae la columna de modelo o referencia: cuando la traiga, aquí verás las referencias más vendidas por cadena y por tienda.</p>`}
+        ${accPanelHTML(AC, lbl)}${webPanelHTML(WB)}
         <details class="card acc" ${alertas.length ? 'open' : ''}><summary><span>⚠️ Inconsistencias: reporte del asesor vs. venta real (${alertas.length})</span></summary>
             ${alertas.length ? `<div class="ds-list">${alertas.map(x => `<div class="ds-row"><span>${storeLogo(x.st, 'xs')} <b>${esc(x.st.tienda)}</b> <small class="mute">${x.cierres} cierres</small></span><em class="rv-dias r">${esc(x.alerta)}</em></div>`).join('')}</div>` : '<p class="mute">✅ Sin inconsistencias para este filtro.</p>'}
             <p class="hint">Alerta: Infinix reportado distinto en 3 uds y 15% o más, share con 10 puntos de diferencia, venta de la tienda muy distinta, o tienda sin cierres en el periodo de la data real.</p></details>
@@ -506,7 +623,7 @@ async function paintRealShare(box, stores, label) {
             title: 'Market share real · Central de Operaciones', noStore: true,
             validate: () => A.tot ? null : 'No hay data para este filtro.',
             filename: () => `Share_real_${slug(lbl)}_${RS.rwk || month}.png`,
-            build: stage => buildShareCanvas(stage, { lbl, A, G, nivel: RS.nivel, alertas, month, autor: State.session, V, per: perTxt, evo })
+            build: stage => buildShareCanvas(stage, { lbl, A, G, nivel: RS.nivel, alertas, month, autor: State.session, V, per: perTxt, evo, AC, WB })
         });
     };
     paint();
@@ -534,9 +651,63 @@ function buildShareCanvas(stage, d) {
     <table class="rp-tbl sp-tbl"><thead><tr><th class="l">#</th><th class="l">${nivelTxt.replace('POR ', '')}</th><th>INFINIX</th><th>TOTAL</th><th class="c-tot">SHARE</th><th>PUESTO</th><th class="l">MARCA #1</th><th class="l">TOP MARCAS</th></tr></thead><tbody>
     ${d.G.map((g, i) => `<tr><td class="l">${i + 1}</td><td class="l"><div class="sp-pdv">${d.nivel === 'tienda' ? storeLogo(g.st, 'xs') : d.nivel === 'cadena' ? chainGroupLogo(chainGroup(g.st).key, 'xs') : ''}<b>${esc(g.nombre)}</b></div></td><td><b>${g.A.inf}</b></td><td>${g.A.tot}</td><td class="c-tot"><b>${rsPc(g.A.share)}</b></td><td>${g.A.pos ? '#' + g.A.pos : '—'}</td><td class="l">${g.A.rank[0] ? esc(g.A.rank[0][0]) : '—'}</td><td class="l small">${g.A.rank.slice(0, 4).map(([b, v]) => `${b === 'INFINIX' ? '<b>INFINIX</b>' : esc(b)} ${v}`).join(' · ')}</td></tr>`).join('')}</tbody></table>
     ${d.V && d.V.all.length ? `<div class="rp-sec">REFERENCIAS MÁS VENDIDAS</div><table class="rp-tbl sp-tbl"><thead><tr><th class="l">#</th><th class="l">REFERENCIA</th><th class="l">MARCA</th><th>UDS</th><th class="c-tot">% TOTAL</th><th>PDV</th></tr></thead><tbody>${d.V.all.slice(0, 12).map((r, i) => `<tr class="${r.marca === 'INFINIX' ? 'vs-inf' : ''}"><td class="l">${i + 1}</td><td class="l"><b>${esc(r.ref)}</b></td><td class="l">${esc(r.marca)}</td><td><b>${r.q}</b></td><td class="c-tot">${rsPc(r.q / d.V.tot)}</td><td>${r.pdv}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${d.AC && d.AC.tot ? `<div class="rp-sec">ACCESORIOS Y TABLETS · VENTA REAL (APARTE DE LOS CELULARES)</div>${accTableHTML(d.AC, true, 10)}` : ''}
     ${d.alertas.length ? `<div class="rp-sec">ALERTAS: EL REPORTE DEL ASESOR NO COINCIDE CON LA VENTA REAL</div><table class="rp-tbl sp-tbl"><tbody>${d.alertas.map(x => `<tr><td class="l"><div class="sp-pdv">${storeLogo(x.st, 'xs')}<b>${esc(x.st.tienda)}</b></div></td><td class="l r">${esc(x.alerta)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${d.WB ? `<div class="rp-webnote">${esc(webNote(d.WB))}${d.WB.marcas && d.WB.marcas.INFINIX ? ` Infinix: ${d.WB.marcas.INFINIX} por e-commerce.` : ''}</div>` : ''}
     <footer class="rp-foot"><span>Share real = unidades Infinix ÷ unidades de la tienda según la data de la cadena (sell-out).</span><b>Infinix · Central de Operaciones</b></footer><div class="rp-bar"></div>`;
     stage.appendChild(el); return el;
+}
+
+// ---------- Accesorios y tablets (aparte de los celulares) · E-commerce (.com) ----------
+// Los accesorios (tablets, audio, protectores…) y lo vendido por e-commerce se guardan y se muestran APARTE:
+// no entran al share de celulares, al ranking de marcas ni a las referencias.
+function accAgg(stores, month, wk) {
+    const cats = {}, marcas = {}, mc = {}, refs = {}, porTienda = [], add = (o, k, q) => { o[k] = (o[k] || 0) + q; };
+    stores.forEach(st => {
+        const A = RealData.accOf(st, month, wk); if (!A) return; let t = 0, inf = 0;
+        Object.entries(A.items).forEach(([k, q]) => { const [m, c] = k.split('|'); add(cats, c, q); add(marcas, m, q); add(mc[m] = mc[m] || {}, c, q); t += q; if (m === 'INFINIX') inf += q; });
+        Object.entries(A.refs).forEach(([k, q]) => { const [m, c, r] = k.split('|'); const x = refs[k] = refs[k] || { marca: m, cat: c, ref: r, q: 0, pdv: 0 }; x.q += q; x.pdv++; });
+        porTienda.push({ st, tot: t, inf, items: A.items });
+    });
+    const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+    return { tot: sum(Object.values(cats)), cats, catList, marcas, mc, refs: Object.values(refs).sort((a, b) => b.q - a.q), porTienda: porTienda.sort((a, b) => b.tot - a.tot), n: porTienda.length };
+}
+// Marcas × categorías (Infinix resaltada, como en todos los comparativos)
+function accTableHTML(A, rp, n = 12) {
+    const cls = rp ? 'rp-tbl sp-tbl' : 'tbl compact', ms = Object.entries(A.marcas).sort((a, b) => b[1] - a[1]).slice(0, n);
+    return `<table class="${cls}"><thead><tr><th class="l">MARCA</th>${A.catList.map(c => `<th>${esc(c.toUpperCase())}</th>`).join('')}<th class="c-tot">TOTAL</th></tr></thead><tbody>
+        ${ms.map(([m, v]) => `<tr class="${m === 'INFINIX' ? 'vs-inf' : ''}"><td class="l"><b>${esc(m)}</b></td>${A.catList.map(c => `<td>${(A.mc[m] || {})[c] || '—'}</td>`).join('')}<td class="c-tot"><b>${v}</b></td></tr>`).join('')}
+        <tr class="tot"><td class="l"><b>TOTAL</b></td>${A.catList.map(c => `<td><b>${A.cats[c]}</b></td>`).join('')}<td class="c-tot"><b>${A.tot}</b></td></tr></tbody></table>`;
+}
+function accPanelHTML(A, lbl) {
+    if (!A || !A.tot) return '';
+    return `<details class="card acc" open><summary><span>📦 Accesorios y tablets · venta real · ${esc(lbl)}</span></summary>
+        <p class="hint">Aparte de los celulares: <b>no entran</b> al share, al ranking de marcas ni a las referencias de arriba. ${A.n} PDV · <b>${A.tot} uds</b>${A.marcas.INFINIX ? ` · Infinix <b>${A.marcas.INFINIX}</b> (${rsPc(A.marcas.INFINIX / A.tot)})` : ''}.</p>
+        <div class="tbl-scroll">${accTableHTML(A)}</div>
+        ${A.refs.length ? `<h4 class="h4" style="margin:12px 0 4px">Referencias más vendidas</h4><div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>#</th><th class="l">Referencia</th><th>Marca</th><th>Categoría</th><th>Uds</th><th>PDV</th></tr></thead><tbody>
+        ${A.refs.slice(0, 15).map((r, i) => `<tr class="${r.marca === 'INFINIX' ? 'vs-inf' : ''}"><td>${i + 1}</td><td class="l"><b>${esc(r.ref)}</b></td><td>${esc(r.marca)}</td><td>${esc(r.cat)}</td><td><b>${r.q}</b></td><td>${r.pdv}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <h4 class="h4" style="margin:12px 0 4px">Por tienda</h4><div class="tbl-scroll"><table class="tbl compact"><thead><tr><th class="l">PDV</th><th>Total</th><th>Infinix</th><th class="l">Detalle</th></tr></thead><tbody>
+        ${A.porTienda.map(t => `<tr><td class="l">${storeLogo(t.st, 'xs')} <b>${esc(t.st.tienda)}</b></td><td><b>${t.tot}</b></td><td>${t.inf || '—'}</td><td class="l"><small>${Object.entries(t.items).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, q]) => `${esc(k.split('|')[0])} ${esc(k.split('|')[1].toLowerCase())} ${q}`).join(' · ')}</small></td></tr>`).join('')}</tbody></table></div>
+        <p class="hint">Incluye tablets (ej. XPAD 30E), audio y protectores. Las garantías extendidas no cuentan: son servicios.</p></details>`;
+}
+// E-commerce: ventas por la página de la cadena (.com); no pertenecen a ninguna tienda
+function webSummary(W) {
+    if (!W) return null;
+    const rank = Object.entries(W.marcas).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), inf = int(W.marcas.INFINIX);
+    const refs = Object.entries(W.refs).map(([k, q]) => { const [marca, ref] = k.split('|'); return { marca, ref, q }; }).sort((a, b) => b.q - a.q);
+    const acc = Object.entries(W.acc).map(([k, q]) => { const [marca, cat] = k.split('|'); return { marca, cat, q }; }).sort((a, b) => b.q - a.q);
+    return { ...W, rank, inf, refs, acc };
+}
+const webNote = W => W ? `🌐 Nota: ${W.tot} celulares${W.accTot ? ` y ${W.accTot} accesorios` : ''} fueron despachados por e-commerce (.com). No pertenecen a ninguna tienda y no están incluidos en el share por tienda, cadena, zona ni regional.` : '';
+function webPanelHTML(W0) {
+    const W = webSummary(W0); if (!W) return '';
+    return `<details class="card acc" open><summary><span>🌐 E-commerce (.com) · fuera de tiendas</span></summary>
+        <p class="hint">${esc(webNote(W))}</p>
+        <div class="zg-kpis"><div class="hl"><span>Celulares por e-commerce</span><b>${W.tot}</b><em>${W.inf ? `Infinix <b>${W.inf}</b> · ${rsPc(W.inf / W.tot)}` : 'sin Infinix'}</em></div><div><span>Marca #1</span><b style="font-size:20px">${W.rank[0] ? esc(W.rank[0][0]) : '—'}</b><em>${W.rank[0] ? `${W.rank[0][1]} uds · ${rsPc(W.rank[0][1] / W.tot)}` : ''}</em></div><div><span>Accesorios por e-commerce</span><b>${W.accTot}</b><em>aparte de los celulares</em></div></div>
+        ${W.rank.length ? brandBars(W.rank, W.tot, 11) : ''}
+        ${W.refs.length ? `<h4 class="h4" style="margin:12px 0 4px">Referencias más vendidas por e-commerce</h4><div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>#</th><th class="l">Referencia</th><th>Marca</th><th>Uds</th></tr></thead><tbody>${W.refs.slice(0, 10).map((r, i) => `<tr class="${r.marca === 'INFINIX' ? 'vs-inf' : ''}"><td>${i + 1}</td><td class="l"><b>${esc(r.ref)}</b></td><td>${esc(r.marca)}</td><td><b>${r.q}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
+        ${W.acc.length ? `<h4 class="h4" style="margin:12px 0 4px">Accesorios por e-commerce</h4><div class="tbl-scroll"><table class="tbl compact"><thead><tr><th class="l">Marca</th><th class="l">Categoría</th><th>Uds</th></tr></thead><tbody>${W.acc.map(a => `<tr class="${a.marca === 'INFINIX' ? 'vs-inf' : ''}"><td class="l"><b>${esc(a.marca)}</b></td><td class="l">${esc(a.cat)}</td><td><b>${a.q}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
+    </details>`;
 }
 
 // ---------- Infinix vs. competencia: referencias ----------
