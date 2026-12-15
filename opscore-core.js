@@ -969,7 +969,8 @@ const mesAbierto = () => !esLunes() && inReminderWindow();
 const canTarget = () => !!(State.session && ['coordinador', 'gerente', 'admin'].includes(State.session.rol));
 // Target: el Excel del mes lo carga SOLO el administrador y los ajustes de cada PDV los hace SOLO el coordinador de su zona
 // (el administrador, de cualquier zona). Supervisor, formador, gerente y tienda ven el target pero no lo cambian.
-const canTargetLoad = () => !!(State.session && State.session.type === 'staff' && State.session.rol === 'admin');
+// Cargar el Excel del target: el administrador (todas las regionales) y cada coordinador (solo las zonas de su regional)
+const canTargetLoad = () => !!(State.session && State.session.type === 'staff' && ['admin', 'coordinador'].includes(State.session.rol));
 const canTargetEdit = zona => !!(State.session && State.session.type === 'staff' && (State.session.rol === 'admin' || (State.session.rol === 'coordinador' && (!zona || inScope(zona)))));
 // Mes operativo: el último día del mes, desde las 7:00 p. m., ya cuenta como el mes siguiente (igual que la data DCR)
 const opMonth = (d = new Date()) => { const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); const x = new Date(d.getFullYear(), d.getMonth() + (d.getDate() === last && d.getHours() >= 19 ? 1 : 0), 1); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}`; };
@@ -1458,7 +1459,7 @@ function inicioMesPend(st) {
 // repeat: horas entre una notificación y la siguiente (del 1 al 5 se insiste varias veces al día)
 const REMINDERS = [
     {   id: 'target', repeat: 3, when: () => inReminderWindow() && pendingTargetStores().length > 0,
-        text: () => { const P = pendingTargetStores(), tot = scopedStoresAll().filter(chainOn).length, ad = canTargetLoad(); return ad ? `📅 Del 1 al 5: carga el <b>target de ${esc(mesLargo(todayStr().slice(0, 7)))}</b> (Cargar datos). Faltan <b>${P.length}</b> de ${tot} PDV. Mientras tanto se trabaja con el target de ${esc(prevMonthName())}.` : `📅 El administrador aún no ha cargado el <b>target de ${esc(mesLargo(todayStr().slice(0, 7)))}</b> en <b>${P.length}</b> de ${tot} PDV de tu zona. Cuando lo cargue, revisa y ajusta el de cada tienda (Gestión › Tiendas). Mientras tanto se trabaja con el de ${esc(prevMonthName())}.`; },
+        text: () => { const P = pendingTargetStores(), tot = scopedStoresAll().filter(chainOn).length, ad = canTargetLoad(); return ad ? `📅 Del 1 al 5: carga el <b>target de ${esc(mesLargo(todayStr().slice(0, 7)))}</b>${isAllZones() ? '' : ' de tu regional'} (Cargar datos). Faltan <b>${P.length}</b> de ${tot} PDV. Mientras tanto se trabaja con el target de ${esc(prevMonthName())}.` : `📅 Aún no han cargado el <b>target de ${esc(mesLargo(todayStr().slice(0, 7)))}</b> en <b>${P.length}</b> de ${tot} PDV de tu zona (lo carga el coordinador de tu regional). Mientras tanto se trabaja con el de ${esc(prevMonthName())}.`; },
         btn: 'Ver pendientes', go: () => { if (canTargetLoad()) navigate('datos'); else { State.adminPend = true; navigate('admin'); } },
         note: () => { const P = pendingTargetStores(); return `Faltan ${P.length} PDV por cargar target y HC: ${P.slice(0, 3).map(x => x.tienda).join(', ')}${P.length > 3 ? '…' : ''}`; } },
     {   id: 'tgtprev', when: () => { const st = currentStore(); return !!st && inReminderWindow() && targetPending(st); },
@@ -1583,7 +1584,7 @@ function openStoreSettings(storeId, opts = {}) {
     const metasComp = st.metasComp || {}, invAcc = st.invAcc || {}, metasAcc = st.metasAcc || {};
     const numIn = (id, v) => `<input class="input num" type="number" inputmode="numeric" min="0" id="${id}" value="${int(v)}">`;
     // El staff (supervisor, formador, coordinador, gerente) edita todo a mano: asesores, meta por asesor, targets y clave
-    const staffEdit = !!(State.session && State.session.type === 'staff') && canTarget();
+    const staffEdit = !!(State.session && State.session.type === 'staff') && canTarget() && inScope(st.zona);      // cada regional edita solo lo suyo
     // Target (por referencia, total del mes, accesorios y meta por asesor): solo el coordinador de la zona o el administrador
     const tgtEdit = canTargetEdit(st.zona);
     const init = { asesores: as.slice(), hc: { ...hc }, inventario: { ...inv }, metas: { ...metas }, metasComp: { ...metasComp }, metasAcc: { ...metasAcc }, invAcc: { ...invAcc }, foco: { ref: foco.ref || '', nota: foco.nota || '' }, logoKey: normLogoKey(st.logoKey), cadena: st.cadena || '' };

@@ -109,6 +109,7 @@ registerModule('m1', (() => {
             <table class="tbl compact"><thead><tr><th>Marca</th><th>HC</th><th>Target</th><th class="m1-vl">Venta hoy</th></tr></thead><tbody>
                 ${BRANDS.map(b => `<tr class="${b === 'INFINIX' ? 'row-own' : ''}"><td><span class="dot" style="background:${BRAND_COLORS[b]}"></span><b>${b}</b></td><td class="c">${int(hc[b]) || '—'}</td><td class="c">${tgt(b === 'INFINIX' ? storeMetaMes(st) : metasComp[b])}</td><td>${stepper('m1-c-' + b, 0, b === 'INFINIX')}</td></tr>`).join('')}
             </tbody></table>
+            <div id="m1-wk-tot" class="m1-wktot"></div>
         </details>
         ${actionBarHTML()}
         <div id="m1-sync" class="m1-sync" hidden></div>`;
@@ -259,6 +260,9 @@ registerModule('m1', (() => {
         const tienda = sum(BRANDS.map(b => int($('#m1-c-' + b).value)));
         $('#m1-tot-inf').textContent = `${tot} uds`; $('#m1-tot-acc').textContent = `${acc} uds`; $('#m1-tot-st').textContent = `${tienda} uds tienda`;
         const c = computeStore(currentStore(), merged(), fecha);
+        { const box = $('#m1-wk-tot'); if (box) {      // lo que lleva la semana (lunes a este día) sumando todos los cierres, para verificar que cuadra
+            const cb = c.brands.filter(b => b.brand !== 'INFINIX' && b.semana > 0).sort((a, b) => b.semana - a.semana), comp = sum(cb.map(b => b.semana));
+            box.innerHTML = `<b>Semana W${c.wk} (lunes a este día)</b> · Infinix ${c.infSem} · Competencia ${comp} · Tienda ${c.storeSem}${cb.length ? `<br><small>${cb.map(b => `${esc(b.brand)} ${b.semana}`).join(' · ')}</small>` : ''}`; } }
         const sem = semaforo(c.cumplProj == null ? 1 : c.cumplProj);
         $('#m1-kpis').innerHTML = `
             <div class="kpi hl"><span>ROI Infinix</span><b>${c.roi == null ? '—' : fmt1(c.roi)}</b><small>Proy. ${c.roiProj == null ? '—' : fmt1(c.roiProj)} <i class="pill ${sem.cls}">${sem.label}</i></small></div>

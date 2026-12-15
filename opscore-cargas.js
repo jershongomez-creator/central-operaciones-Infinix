@@ -358,11 +358,13 @@ const TargetFile = (() => {
     // Aplica el target del mes en curso. Solo el administrador. El archivo deja la BASE del mes en cada tienda (targetBase);
     // lo que el coordinador de la zona ajustó este mes se respeta siempre, también si el archivo se vuelve a cargar.
     async function apply(P, fileName, opts = {}) {
-        if (!canTargetLoad()) throw new Error('Solo el administrador carga el target del mes.');
+        if (!canTargetLoad()) throw new Error('Solo el administrador o el coordinador cargan el target del mes.');
         const ym = opMonth(), chk = checkMonth(P, ym);
         if (!chk.ok && !(chk.sinMes && opts.confirmo)) throw new Error(chk.msg);
         const by = {}, me = State.session;
-        P.rows.filter(r => r.st).forEach(r => {
+        // Cada coordinador carga solo lo de su regional: las filas de otras regionales se ignoran por completo (el administrador carga todo)
+        const ajenas = P.rows.filter(r => r.st && !inScope(r.st.zona));
+        P.rows.filter(r => r.st && inScope(r.st.zona)).forEach(r => {
             const g = by[r.st.id] = by[r.st.id] || { st: r.st, target: 0, metas: {}, hc: 0, hcSet: false, kpi: null, capa: 0, n: 0 };
             g.target += r.target; Object.entries(r.metas).forEach(([k, v]) => { g.metas[k] = (g.metas[k] || 0) + v; });
             if (r.hc != null) { g.hc += r.hc; g.hcSet = true; }
@@ -387,9 +389,14 @@ const TargetFile = (() => {
             }
             Object.assign(st, upd); ops.push({ op: 'set', col: COL.stores, id: st.id, data: upd, merge: true });
         });
-        ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { target: { month: ym, file: fileName, at, by: me.nombre, tiendas: ops.length } }, merge: true });
+        if (!ops.length) throw new Error(ajenas.length ? 'Ninguna fila del archivo es de tu regional: no se cargó nada.' : 'Ninguna fila del archivo se cruzó con una tienda.');
+        // Registro de la última carga por regional (cada una es independiente de la otra)
+        const nT = ops.length, porReg = {};
+        Object.values(by).forEach(g => { const reg = zoneRegional(g.st.zona) || g.st.zona || 'SIN REGIONAL'; porReg[reg] = (porReg[reg] || 0) + 1; });
+        const targets = Object.fromEntries(Object.entries(porReg).map(([reg, n]) => [slug(reg), { regional: reg, month: ym, file: fileName, at, by: me.nombre, tiendas: n }]));
+        ops.push({ op: 'set', col: COL.config, id: 'cargas', data: { target: { month: ym, file: fileName, at, by: me.nombre, tiendas: nT }, targets }, merge: true });
         const r = await Data.batch(ops);
-        return { tiendas: ops.length - 1, kept, synced: r.synced, month: ym };
+        return { tiendas: nT, kept, synced: r.synced, month: ym, ajenas: ajenas.length, regionales: Object.keys(porReg) };
     }
     return { parse, match, apply, checkMonth };
 })();
@@ -493,12 +500,10 @@ registerModule('datos', (() => {
             <p class="mute">Aquí se carga lo que alimenta la app mes a mes y semana a semana: target y malla de horarios. Lo que se cargue lo ven al instante todos los usuarios de la zona. La venta (data plana DCR) se carga en el <b>Análisis de zona</b>.</p>
         </section>
         ${canTargetLoad() ? `        <section class="card up-card">
-            <div class="up-h"><span class="up-ico">🎯</span><div><h3 class="h3">Target del mes · lo carga solo el administrador</h3><p class="mute">El Excel de target (ZONA, CADENA, TIENDA, HC, ROI, TARGET y una columna por referencia). Debe ser del <b>mes en curso (${esc(mesLargo(opMonth()))})</b>: la app lee el nombre del mes dentro del archivo y no deja cargar uno de otro mes. Los ajustes que haga cada coordinador en su zona se conservan todo el mes, aunque el archivo se vuelva a cargar.</p><p class="hint" id="up-tgt-last"></p></div></div>
+            <div class="up-h"><span class="up-ico">🎯</span><div><h3 class="h3">Target del mes · ${isAllZones() ? 'todas las regionales' : 'solo tu regional: ' + esc(scopedRegionales().join(' · ') || myRegional() || 'tus zonas')}</h3><p class="mute">El Excel de target (ZONA, CADENA, TIENDA, HC, ROI, TARGET y una columna por referencia). Debe ser del <b>mes en curso (${esc(mesLargo(opMonth()))})</b>: la app lee el nombre del mes dentro del archivo y no deja cargar uno de otro mes. Los ajustes que haga cada coordinador en su zona se conservan todo el mes, aunque el archivo se vuelva a cargar.</p><p class="hint" id="up-tgt-last"></p></div></div>
             <div class="row wrap end" style="gap:8px"><span class="pill plan">Mes: ${esc(mesLargo(opMonth()))}</span>
                 <label class="btn btn-dark">📂 Elegir Excel de target<input type="file" id="up-tgt" accept=".xlsx" hidden></label></div>
             <div id="up-tgt-out"></div>
-        </section>` : canTargetEdit() ? `        <section class="card up-card">
-            <div class="up-h"><span class="up-ico">🎯</span><div><h3 class="h3">Target del mes</h3><p class="mute">El administrador carga el Excel del target. Tú ajustas el de cada tienda de tu zona en <b>Gestión › Tiendas › ⚙️</b>: lo que ajustes queda guardado todo el mes y ninguna carga lo cambia.</p><p class="hint" id="up-tgt-last"></p></div></div>
         </section>` : ''}
         ${canMalla() ? `        <section class="card up-card">
             <div class="up-h"><span class="up-ico">🗓️</span><div><h3 class="h3">Malla de horarios · cada semana</h3><p class="mute">El Excel de la malla (todas las hojas de zona). La app toma los días de este mes: turnos, <b>compensatorios</b>, descansos, incapacidades, vacaciones y apoyos en otra tienda.</p><p class="hint" id="up-mal-last"></p></div></div>
@@ -514,7 +519,10 @@ registerModule('datos', (() => {
         if (typeof bindHistUpload === 'function') bindHistUpload(v);
         paintHoy();
         try { cargas = await Data.get(COL.config, 'cargas'); } catch (e) { cargas = null; }
-        if ($('#up-tgt-last')) $('#up-tgt-last').innerHTML = lastTxt(cargas && cargas.target) + (cargas && cargas.target && cargas.target.month && cargas.target.month !== opMonth() ? ' · <b class="warn-t">falta cargar el de ' + esc(mesLargo(opMonth())) + '</b>' : '');
+        if ($('#up-tgt-last')) {      // última carga de cada regional (independientes entre sí)
+            const regs = isAllZones() ? regionales() : scopedRegionales(), T = (cargas && cargas.targets) || {};
+            $('#up-tgt-last').innerHTML = (regs.length ? regs : ['']).map(reg => { const c = reg ? T[slug(reg)] : (cargas && cargas.target); return `${reg ? `<b>${esc(reg)}</b>: ` : ''}${lastTxt(c)}${c && c.month && c.month !== opMonth() ? ' · <b class="warn-t">falta cargar el de ' + esc(mesLargo(opMonth())) + '</b>' : !c ? ' · <b class="warn-t">falta cargar el de ' + esc(mesLargo(opMonth())) + '</b>' : ''}`; }).join('<br>');
+        }
         if ($('#up-mal-last')) $('#up-mal-last').innerHTML = lastTxt(cargas && cargas.malla);
     }
 
@@ -527,13 +535,16 @@ registerModule('datos', (() => {
     function paintTarget() {
         const out = $('#up-tgt-out'); if (!out || !tgt) return;
         const month = opMonth(), chk = TargetFile.checkMonth(tgt, month);
-        const mine = tgt.rows;
-        const unm = tgt.rows.filter(r => !r.st && !r.disabled);
+        const zoneOfRow = r => State.zones.find(z => Match.N(z.nombre) === Match.N(r.zona));
+        const inMine = r => r.st ? inScope(r.st.zona) : (zoneOfRow(r) ? inScope(zoneOfRow(r).nombre) : true);
+        const mine = tgt.rows.filter(inMine), ajenas = tgt.rows.filter(r => !inMine(r));
+        const unm = mine.filter(r => !r.st && !r.disabled);
         const byZ = {}; mine.filter(r => r.st).forEach(r => { const z = byZ[r.st.zona] = byZ[r.st.zona] || { file: 0, now: 0, n: 0, ids: new Set() }; z.file += r.target; z.n++; if (!z.ids.has(r.st.id)) { z.ids.add(r.st.id); z.now += storeMetaMes(r.st); } });
         const manualIds = new Set(mine.filter(r => r.st && manualMesOf(r.st) === month && (r.st.manualFields || []).some(f => ['metas', 'metaMes', 'hc', 'kpi'].includes(f))).map(r => r.st.id));
         out.innerHTML = `<div class="${chk.ok ? 'manual-note ok' : 'manual-note'}" style="${chk.ok ? '' : 'background:#FEE2E2;border-color:#DC2626;color:#7F1D1D'}">${chk.ok ? '✅' : '⛔'} ${esc(chk.msg)}</div>
             ${chk.sinMes ? `<label class="remember"><input type="checkbox" id="up-tgt-ok-mes"><span>Confirmo que este archivo es de <b>${esc(mesLargo(month))}</b></span></label>` : ''}
             <div class="up-sum"><b>${tgt.rows.length}</b> filas en «${esc(tgt.sheet)}» · <b>${mine.filter(r => r.st).length}</b> cruzadas con una tienda · ${unm.length ? `<b class="warn-t">${unm.length} sin cruzar</b>` : 'todas cruzadas'}</div>
+            ${ajenas.length ? `<div class="manual-note">🔒 <b>${ajenas.length}</b> filas del archivo son de otras regionales (${[...new Set(ajenas.map(r => r.st ? zoneRegional(r.st.zona) || r.st.zona : r.zona))].filter(Boolean).map(esc).join(', ')}). <b>No se tocan</b>: cada coordinador carga solo lo suyo.</div>` : ''}
             <div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Zona</th><th>PDV</th><th>Target archivo</th><th>Target actual</th></tr></thead><tbody>
             ${Object.entries(byZ).sort().map(([z, x]) => `<tr><td class="l"><b>${esc(z)}</b></td><td>${x.n}</td><td><b>${Math.round(x.file)}</b> <small class="mute">(${fmt1(x.file)})</small></td><td>${x.now}</td></tr>`).join('') || '<tr><td colspan="4">Ninguna fila del archivo se cruzó con una tienda.</td></tr>'}</tbody></table></div>
             <details class="up-det"><summary>Ver tienda por tienda</summary><div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Archivo</th><th>PDV en la app</th><th>HC</th><th>Target</th></tr></thead><tbody>
@@ -546,7 +557,7 @@ registerModule('datos', (() => {
             if (!canWrite()) return;
             if (!await confirmBox(`Se carga el target de ${mesLargo(month)} en ${new Set(mine.filter(r => r.st).map(r => r.st.id)).size} PDV. ${Object.entries(byZ).map(([z, x]) => `${z}: ${Math.round(x.file)}`).join(' · ')}.${manualIds.size ? ` Los ajustes de los coordinadores (${manualIds.size} PDV) se conservan.` : ''} ¿Aplicar?`, 'Aplicar')) return;
             busy(e.currentTarget, true);
-            try { const r = await TargetFile.apply(tgt, tgtFile, { confirmo: !!(okMes && okMes.checked) }); toast(`Target de ${mesLargo(r.month)} aplicado a ${r.tiendas} PDV${r.kept ? ` · ${r.kept} ajustes del coordinador respetados` : ''}`, 'ok', 6000); tgt = null; render(view); renderHeader(); }
+            try { const r = await TargetFile.apply(tgt, tgtFile, { confirmo: !!(okMes && okMes.checked) }); toast(`Target de ${mesLargo(r.month)} aplicado a ${r.tiendas} PDV${r.regionales && r.regionales.length ? ' (' + r.regionales.join(', ') + ')' : ''}${r.kept ? ` · ${r.kept} ajustes del coordinador respetados` : ''}${r.ajenas ? ` · ${r.ajenas} filas de otras regionales ignoradas` : ''}`, 'ok', 6000); tgt = null; render(view); renderHeader(); }
             catch (err) { toast(err.message || 'No se pudo aplicar el target', 'error', 7000); }
             finally { busy(e.currentTarget, false); }
         };

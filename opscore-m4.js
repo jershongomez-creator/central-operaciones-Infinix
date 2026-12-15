@@ -190,13 +190,13 @@ registerModule('m4', (() => {
         const status = { meta: 0, riesgo: 0, critico: 0, sin: 0 };
         rows.forEach(r => { if (r.cumplProj == null) status.sin++; else if (r.cumplProj >= 1) status.meta++; else if (r.cumplProj >= 0.7) status.riesgo++; else status.critico++; });
         const wkMap = {};
-        closures.forEach(c => { const k = isoWeek(c.fecha); wkMap[k] = wkMap[k] || { wk: k, inf: 0, total: 0, first: c.fecha }; wkMap[k].inf += closureInfinix(c); wkMap[k].total += sum(BRANDS.map(b => closureBrand(c, b))); if (c.fecha < wkMap[k].first) wkMap[k].first = c.fecha; });
+        closures.forEach(c => { const k = isoWeek(c.fecha); wkMap[k] = wkMap[k] || { wk: k, inf: 0, comp: 0, total: 0, first: c.fecha }; wkMap[k].inf += closureInfinix(c); wkMap[k].comp += sum(BRANDS.filter(b => b !== 'INFINIX').map(b => closureBrand(c, b))); wkMap[k].total += sum(BRANDS.map(b => closureBrand(c, b))); if (c.fecha < wkMap[k].first) wkMap[k].first = c.fecha; });
         // Venta semanal: de la data DCR cuando la hay (semanas del rango), con el total de tienda de los cierres
         if (rows.some(r => r.dcr)) {
             const wr = new Set(); for (let d = f.from; d <= toEff; d = addDays(d, 1)) wr.add(isoWeek(d));
             Object.keys(wkMap).forEach(k => { wkMap[k].inf = 0; });
-            rows.forEach(r => Object.entries(r.sem || {}).forEach(([w, q]) => { const k = +w.slice(1); if (!wr.has(k)) return; wkMap[k] = wkMap[k] || { wk: k, inf: 0, total: 0, first: f.from }; wkMap[k].inf += q; }));
-            Object.values(wkMap).forEach(w => { if (w.total < w.inf) w.total = w.inf; });
+            rows.forEach(r => Object.entries(r.sem || {}).forEach(([w, q]) => { const k = +w.slice(1); if (!wr.has(k)) return; wkMap[k] = wkMap[k] || { wk: k, inf: 0, comp: 0, total: 0, first: f.from }; wkMap[k].inf += q; }));
+            Object.values(wkMap).forEach(w => { w.total = w.inf + int(w.comp); });      // venta total = Infinix del DCR + competencia de los cierres (antes se perdía la competencia)
         }
         const weekly = Object.values(wkMap).sort((a, b) => a.wk - b.wk).slice(-8);
         const models = INFINIX_MODELS.map(m => ({ ...m, v: sum(rows.map(r => r.dcr ? int(r.dcrVentas[m.key]) : sum(closures.filter(c => c.storeId === r.st.id).map(c => int(c.ventas && c.ventas[m.key]))))), meta: Math.round(sum(stores.map(st => int(st.metas && st.metas[m.key]))) * metaFactor) }))

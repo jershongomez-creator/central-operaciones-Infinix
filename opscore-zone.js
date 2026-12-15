@@ -868,6 +868,9 @@ registerModule('zona', (() => {
                     <div class="actions" style="margin-top:10px"><button class="btn btn-ghost" data-act="preview">👁️ Vista previa</button><button class="btn btn-wa" data-act="share">📲 WhatsApp</button><button class="btn btn-primary" data-act="save">⬇️ Descargar</button></div></section>
                 <div id="z-quick"></div>
             </div>
+            <section class="card rep-card" id="z-rep-acc"><h3 class="h3">📦 Accesorios · ${esc(viewLabel())}</h3><p class="mute">Cuántos accesorios lleva cada tienda (data DCR), del mejor al más bajo. El reporte de <b>Equipos</b> (el principal) no los incluye; aquí los ves aparte o junto con los equipos.</p>
+                <div class="row wrap" style="gap:8px;margin:8px 0"><select class="input grow" id="z-acc-modo"><option value="acc">Solo accesorios</option><option value="global">Global: equipos + accesorios</option></select><select class="input grow" id="z-acc-cad"><option value="">Toda la vista</option></select></div>
+                <div class="actions"><button class="btn btn-ghost" data-act="preview">👁️ Vista previa</button><button class="btn btn-wa" data-act="share">📲 WhatsApp</button><button class="btn btn-primary" data-act="save">⬇️ Descargar</button></div></section>
             <section class="card rep-card" id="z-rep-rank"><h3 class="h3">🏆 Ranking de asesores · ${esc(viewLabel())}</h3><p class="mute">Todos los asesores del mejor al más crítico: meta, venta, cumplimiento, proyección, ROI y evaluaciones, con el mismo semáforo de las tiendas.</p>
                 <div class="rk-mini" id="z-rk-mini"></div>
                 <div class="actions" style="margin-top:10px"><button class="btn btn-ghost" data-act="preview">👁️ Vista previa</button><button class="btn btn-wa" data-act="share">📲 WhatsApp</button><button class="btn btn-primary" data-act="save">⬇️ Descargar</button></div></section>
@@ -901,6 +904,14 @@ registerModule('zona', (() => {
             validate: () => RK.list.length ? null : 'Carga la data primero.',
             filename: () => `Ranking_asesores_${slug(viewLabel())}_${an.corte}.png`,
             build: stage => buildAdvRankCanvas(stage, { zona: viewLabel(), an, RK, autor: me(), snap: viewSnap() })
+        });
+        if (an && $('#z-acc-cad')) $('#z-acc-cad').innerHTML = '<option value="">Toda la vista</option>' + chainList(an.rows.map(r => r.st)).map(c => `<option value="${esc(c.key)}">${esc(c.label)} · ${c.pdv} PDV</option>`).join('');
+        const accRows = () => { const k = ($('#z-acc-cad') || {}).value; return k ? an.rows.filter(r => chainGroup(r.st).key === k) : an.rows; };
+        ReportActions.bind($('#z-rep-acc'), {
+            title: 'Accesorios · Central de Operaciones',
+            validate: () => an ? (accRows().length ? null : 'No hay tiendas en esa selección.') : 'Carga la data primero.',
+            filename: () => `${$('#z-acc-modo').value === 'global' ? 'Global_equipos_accesorios' : 'Accesorios'}_${slug(viewLabel())}${$('#z-acc-cad').value ? '_' + slug($('#z-acc-cad').selectedOptions[0].textContent.split(' · ')[0]) : ''}_${an.corte}.png`,
+            build: stage => buildAccCanvas(stage, { zona: viewLabel(), an: { ...an, rows: accRows() }, snap: viewSnap(), autor: me(), modo: $('#z-acc-modo').value })
         });
         ReportActions.bind($('#z-rep-zona'), {
             title: 'Reporte de zona · Central de Operaciones',
@@ -1162,7 +1173,7 @@ registerModule('zona', (() => {
                 const meta = int(g('meta')), hc = numf(g('hc')), fref = g('fref'), fnota = g('fnota').trim();
                 const upd = {};
                 if (canTargetEdit(s.zona) && meta !== int(s.metaMes)) upd.metaMes = meta;
-                if (canTarget() && hc !== (+(s.hc && s.hc.INFINIX) || 0)) upd.hc = { ...(s.hc || {}), INFINIX: hc };
+                if (canTarget() && inScope(s.zona) && hc !== (+(s.hc && s.hc.INFINIX) || 0)) upd.hc = { ...(s.hc || {}), INFINIX: hc };
                 if (fref !== ((s.foco && s.foco.ref) || '') || fnota !== ((s.foco && s.foco.nota) || '')) upd.foco = { ref: fref, nota: fnota, at: Date.now(), by: me().nombre };
                 // Asesores: lo desmarcado pasa a "retirado" (conserva fecha y quién lo marcó); lo marcado de nuevo vuelve a activo
                 if (canAdv && advOf[s.id].length) {
@@ -1296,6 +1307,52 @@ function buildZoneCanvas(stage, d) {
     return el;
 }
 
+
+// ----------------------------------------------------------------------------
+// ACCESORIOS POR TIENDA (solo accesorios, o global equipos + accesorios). Sale de la data DCR de la zona.
+// ----------------------------------------------------------------------------
+// Accesorios de la tienda en el mes: lo mayor entre la data DCR y lo que los asesores cargaron en sus cierres (clAcc = suma de los cierres)
+function accessoriesOfStore(st, clAcc) {
+    const Z = (typeof ZoneData !== 'undefined' && ZoneData.forStore(st.id)) || {}, A = Z.accesorios || {}, C = (clAcc && clAcc[st.id]) || {};
+    const por = Object.fromEntries(INFINIX_ACCESSORIES.map(a => [a.key, Math.max(int(A[a.key]), int(C[a.key]))]));
+    return { por, total: sum(Object.values(por)), meta: sum(INFINIX_ACCESSORIES.map(a => int(st.metasAcc && st.metasAcc[a.key]))) };
+}
+async function buildAccCanvas(stage, d) {
+    const { an, autor, modo } = d, dash = '—', global = modo === 'global', pc = v => v == null ? dash : Math.round(v * 100) + '%';
+    const clAcc = {};
+    try {      // lo que los asesores cargaron en los cierres del mes (por si la data DCR no trae accesorios)
+        const ym = an.corte.slice(0, 7), ids = new Set(an.rows.map(r => r.st.id));
+        (await Data.list(COL.closures, [['fecha', '>=', ym + '-01'], ['fecha', '<=', an.corte]])).filter(c => ids.has(c.storeId)).forEach(c => { const o = clAcc[c.storeId] = clAcc[c.storeId] || {}; Object.entries(c.accesorios || {}).forEach(([k, v]) => { o[k] = (o[k] || 0) + int(v); }); });
+    } catch (e) { console.warn('accesorios de cierres', e); }
+    const cls = v => v == null ? '' : v >= 1 ? 'g' : v >= .7 ? 'a' : 'r';
+    const L = an.rows.map(r => ({ r, a: accessoriesOfStore(r.st, clAcc) })).map(x => ({ ...x, tot: global ? x.r.venta + x.a.total : x.a.total }))
+        .sort((p, q) => q.tot - p.tot || q.r.venta - p.r.venta);
+    const T = { eq: sum(L.map(x => x.r.venta)), acc: sum(L.map(x => x.a.total)), meta: sum(L.map(x => x.r.meta)), accMeta: sum(L.map(x => x.a.meta)), por: Object.fromEntries(INFINIX_ACCESSORIES.map(a => [a.key, sum(L.map(x => x.a.por[a.key]))])) };
+    const conAcc = L.filter(x => x.a.total > 0).length;
+    const el = document.createElement('div'); el.className = 'rp sp ark';
+    el.innerHTML = `
+    <div class="rp-bar"></div>
+    <header class="rp-head"><img class="rp-logo" src="${LOGO_INFINIX}" alt="Infinix">
+        <div class="rp-head-mid"><div class="rp-kicker">${global ? 'GLOBAL · EQUIPOS + ACCESORIOS' : 'ACCESORIOS · VENTA REAL'}</div><div class="rp-title">${esc((/^(ZONA|REGIONAL|NACIONAL)/i.test(d.zona) ? d.zona : 'ZONA ' + d.zona).toUpperCase())}</div>
+        <div class="rp-sub">Corte ${esc(fechaLarga(an.corte))} · día ${an.day} de ${an.dim} · ${L.length} tiendas${d.snap && d.snap.fileName ? ' · Fuente: ' + esc(d.snap.fileName) : ''}</div></div>
+        <div class="pl-who"><b>${esc(autor.nombre)}</b><small>${ROLES[autor.rol] ? ROLES[autor.rol].label : ''}</small></div></header>
+    <div class="sp-band">
+        ${global ? `<div class="hero"><span>EQUIPOS + ACCESORIOS</span><b>${T.eq + T.acc}</b><em>${T.eq} equipos · ${T.acc} accesorios</em></div>` : `<div class="hero"><span>ACCESORIOS</span><b>${T.acc}</b><em>unidades vendidas en el mes</em></div>`}
+        <div><span>Equipos</span><b>${T.eq}</b><em>${T.meta ? pc(T.eq / T.meta) + ' de ' + T.meta : ''}</em></div>
+        ${INFINIX_ACCESSORIES.map(a => `<div><span>${esc(a.name)}</span><b>${T.por[a.key]}</b><em>uds</em></div>`).join('')}
+        <div><span>Tiendas con accesorios</span><b>${conAcc}<small style="font-size:22px;color:#CBD5E1">/${L.length}</small></b><em>${T.eq ? Math.round(T.acc / T.eq * 100) + ' accesorios por cada 100 equipos' : ''}</em></div>
+    </div>
+    <div class="rp-sec">${global ? 'TIENDAS POR EQUIPOS + ACCESORIOS, DE MAYOR A MENOR' : 'TIENDAS POR ACCESORIOS, DE MAYOR A MENOR'}</div>
+    <table class="rp-tbl sp-tbl ark-tbl"><thead><tr><th class="l">#</th><th class="l">PUNTO DE VENTA</th>${global ? '<th>EQUIPOS</th><th>META EQ.</th><th>CUMPL. EQ.</th>' : ''}${INFINIX_ACCESSORIES.map(a => `<th>${esc(a.name.replace(/\s+\S+$/, ''))}</th>`).join('')}<th>ACCESORIOS</th>${global ? '<th>TOTAL</th>' : '<th>META ACC.</th><th>CUMPL.</th>'}<th>ACC. x 100 EQ.</th></tr></thead><tbody>
+    ${L.map((x, i) => { const r = x.r, a = x.a, cq = r.meta > 0 ? r.venta / r.meta : null, ca = a.meta > 0 ? a.total / a.meta : null; return `<tr><td class="l">${i + 1}</td><td class="l small"><div class="sp-pdv">${chainLogo(r.st.logoKey, r.st.cadena, 'xs')}<span><b>${esc(r.st.tienda)}</b></span></div></td>
+        ${global ? `<td><b>${r.venta}</b></td><td>${r.meta || dash}</td><td class="c-tot ${cls(cq)}">${pc(cq)}</td>` : ''}${INFINIX_ACCESSORIES.map(k => `<td>${a.por[k.key] || dash}</td>`).join('')}<td class="c-tot"><b>${a.total}</b></td>
+        ${global ? `<td class="roi"><b>${x.tot}</b></td>` : `<td>${a.meta || dash}</td><td class="c-tot ${cls(ca)}">${pc(ca)}</td>`}<td>${r.venta ? Math.round(a.total / r.venta * 100) : dash}</td></tr>`; }).join('')}
+    <tr class="tot"><td class="l" colspan="2">TOTAL · ${L.length} TIENDAS</td>${global ? `<td>${T.eq}</td><td>${T.meta || dash}</td><td class="c-tot">${T.meta ? pc(T.eq / T.meta) : dash}</td>` : ''}${INFINIX_ACCESSORIES.map(k => `<td>${T.por[k.key]}</td>`).join('')}<td class="c-tot">${T.acc}</td>
+        ${global ? `<td class="roi">${T.eq + T.acc}</td>` : `<td>${T.accMeta || dash}</td><td class="c-tot">${T.accMeta ? pc(T.acc / T.accMeta) : dash}</td>`}<td>${T.eq ? Math.round(T.acc / T.eq * 100) : dash}</td></tr>
+    </tbody></table>
+    <footer class="rp-foot"><span>Unidades de la data DCR del mes (corte ${esc(an.corte)}). El reporte de Equipos no incluye accesorios; este los muestra aparte${global ? ' y juntos' : ''}. Por tienda se toma lo mayor entre la data DCR y lo cargado en los cierres. La meta de accesorios aparece si la tienda la tiene configurada.</span></footer>`;
+    stage.appendChild(el); return el;
+}
 
 // ----------------------------------------------------------------------------
 // RANKING DE ASESORES: del mejor al más crítico, con el mismo semáforo de las tiendas (por proyección vs. meta)
