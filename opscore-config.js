@@ -3,7 +3,7 @@
 // Todo lo editable por negocio vive en este archivo.
 // ============================================================================
 
-const OPS_VERSION = '1.30.0';
+const OPS_VERSION = '1.31.0';
 const APP_NAME = 'Central de Operaciones';
 
 // --- Firebase: proyecto propio de OpsCore -------------------------------------
@@ -227,16 +227,16 @@ const DEFAULT_RATES = {
 // kpis: bonos fijos al alcanzar cierta cantidad de unidades · valoresAcc: pago por accesorio
 // Plan de incentivos promotores (imagen oficial del mes). Speeds = incentivo por unidad de cada modelo.
 // Cada mes tiene su plan; al cambiar PLAN_ID, los valores que el Administrador haya editado del plan anterior dejan de aplicar.
-// Diciembre 2026 (hasta el 15): solo SMART 20, HOT 70, HOT 70 Pro 5G y NOTE EDGE pagan speed; la XPAD 30E paga $10.000.
-// Las demás referencias suman unidades al ROI pero pagan $0 hasta que se cargue el plan de la segunda quincena.
-const PLAN_ID = 'dic2026';
+// Diciembre 2026 (plan completo, imagen oficial): speeds por modelo y accesorios desde la primera unidad.
+// HOT 60 Pro+ no aparece en el plan: suma al ROI pero paga $0. WOM y Alkosto tienen tarifa especial del 19 al 31 (SPEED_TRAMOS).
+const PLAN_ID = 'dic2026b';
 const DEFAULT_COMISIONES = {
     plan: PLAN_ID,
-    valores: { 'smart-20': 6000, 'hot-60-pro': 0, 'hot-70': 11000, 'hot-70-pro-5g': 14000, 'note-edge': 14000, 'note-60': 0, 'note-60-pro': 0, 'gt-50-pro': 0, 'note-60-ultra': 0 },
-    valoresAcc: { 'xbuds-h5': 0, 'xpad-30e': 10000, 'gt-5-pro': 0 },
+    valores: { 'smart-20': 6000, 'hot-60-pro': 0, 'hot-70': 11000, 'hot-70-pro-5g': 14000, 'note-edge': 14000, 'note-60': 8000, 'note-60-pro': 10000, 'gt-50-pro': 25000, 'note-60-ultra': 60000 },
+    valoresAcc: { 'xbuds-h5': 2000, 'xpad-30e': 10000, 'gt-5-pro': 2000 },
     kpiPay: { k400: 400000, k700: 700000 },
     diasMin: 20, minUnidades: 40,
-    nota: 'Plan de incentivos promotores · diciembre 2026 (hasta el 15 de diciembre)'
+    nota: 'Plan de incentivos promotores · diciembre 2026'
 };
 // Planes anteriores (para consultar meses pasados)
 const PLANES_HIST = {
@@ -247,22 +247,24 @@ const PLANES_HIST = {
 const viewYM = () => (typeof State !== 'undefined' && State.viewMonth) || (typeof todayStr === 'function' ? todayStr().slice(0, 7) : '');
 const planMes = () => viewYM() <= '2026-11' ? 'nov2026' : PLAN_ID;
 const planTerminos = () => planMes() === 'nov2026' ? PLAN_TERMINOS_NOV : PLAN_TERMINOS;
-const planMesLabel = () => ({ dic2026: 'diciembre 2026', nov2026: 'noviembre 2026' })[planMes()] || planMes();
+const planMesLabel = () => planMes() === 'nov2026' ? 'noviembre 2026' : 'diciembre 2026';
 // ROI 1 (llave de los speeds) por cadena, en unidades del asesor en el mes
 const ROI1_CADENA = { cencosud: 55, falabella: 55, wom: 55, exito: 60, alkosto: 60, olimpica: 40, ktronix: 50 };
 // Términos y condiciones del plan (se muestran en la calculadora, la central de la tienda y la tarjeta del asesor)
 const PLAN_TERMINOS = [
-    ['Incentivo por modelo', 'SMART 20 $6.000 · HOT 70 $11.000 · HOT 70 Pro 5G $14.000 · NOTE EDGE $14.000 · XPAD 30E (tablet) $10.000. Después del 15 de diciembre se habilitan los valores de los otros modelos; mientras tanto suman unidades al ROI pero no pagan speed.'],
+    ['Incentivo por modelo', 'SMART 20 $6.000 · HOT 70 $11.000 · HOT 70 Pro 5G $14.000 · NOTE EDGE $14.000 · NOTE 60 $8.000 · NOTE 60 PRO $10.000 · GT 50 PRO $25.000 · NOTE 60 ULTRA $60.000. La referencia que no está en el plan (HOT 60 Pro+) suma al ROI pero no paga speed.'],
+    ['Note 60 y Note 60 Pro · incentivo especial', 'Del 19 al 31 de diciembre, en tiendas WOM y Alkosto (Centro y Pasto): NOTE 60 $15.000 (antes $8.000) y NOTE 60 Pro $20.000 (antes $10.000) por unidad. Las ventas del 1 al 18 de diciembre se pagan con el bono anterior. Las reglas del ROI se mantienen: el bono se paga solo si cumples el ROI, y solo cuentan IMEI activados. Los demás canales y modelos siguen con su incentivo actual.', ['wom', 'alkosto']],
     ['ROI 1 · Llave', 'Habilita la llave para acceder a los speeds. Cada punto tiene su propio ID para abrir la llave; todos los IMEI deben estar activos en DCR dentro del mismo mes.'],
     ['Meta ROI 1 por cadena', 'Cencosud, Falabella y WOM 55 unidades · Éxito 60 · Alkosto 60 · Olímpica 40 · Alkosto Pasto 60 · Ktronix 50.'],
     ['ROI 2 · $400.000', 'Comisión adicional de $400.000. Cada punto tiene un ID para ganar.'],
     ['ROI 3 · $700.000', 'Comisión adicional de $700.000. No son acumulables: se gana $400.000 o $700.000 según el nivel alcanzado. La comisión se liquida según el ROI establecido en el target.'],
     ['Por referencia', 'La meta se evalúa individualmente por referencia, según el peso asignado a cada modelo. Una referencia no reemplaza a otra, salvo quiebre de inventario aprobado.'],
     ['Desempeño mínimo', 'Con menos de 40 unidades al cierre del mes y más de 30 días en la compañía hay revisión de desempeño con Recursos Humanos.'],
-    ['Tablet', 'La XPAD 30E paga $10.000 desde la primera unidad y no suma al ROI de celulares.'],
+    ['Productos obsoletos', 'Son prioridad de venta y generan incentivos adicionales desde la primera unidad vendida. Estas unidades no suman al ROI.'],
+    ['Accesorios (relojes, tablets y audífonos)', 'Son prioridad de venta y pagan desde la primera unidad, sin necesidad de abrir la llave: XPAD 30 $10.000 · GT5 Pro $2.000 · XBUDS H5 $2.000. No suman al ROI.'],
     ['Liquidación y cierre DCR', 'Solo se pagan las unidades cargadas en DCR. El cierre diario de DCR es a las 7:00 p. m.; lo cargado después de esa hora el último día del mes no cuenta para ese mes.'],
     ['Registro de ventas', 'Todas las unidades deben corresponder a ventas reales. Registrar IMEI no vendidos o no autorizados es fraude; IMEI de distribuidores no autorizados se consideran fraude y el asesor puede ser despedido y perder las comisiones acumuladas.'],
-    ['Validación de IMEI', 'Los IMEI deben estar activos en DCR. IMEI no activos sin factura no se pagan. IMEI activados antes del 1 de diciembre no valen. Ventas a trianguladores o mayoristas no cuentan. Ventas empresariales: con factura y validando la empresa compradora (si es un distribuidor, no aplica).'],
+    ['Validación de IMEI', 'Los IMEI deben estar activos en DCR. IMEI no activos sin factura no se pagan. IMEI activados antes del 1 de noviembre no valen. Ventas a trianguladores o mayoristas no cuentan. Ventas empresariales: con factura y validando la empresa compradora (si es un distribuidor, no aplica).'],
     ['Horas y domingos', 'Solo se pagan las horas registradas en DCR: día no reportado, día no pagado. Los domingos se pagan solo si están reportados en DCR; con menos de 8 horas se pagan las registradas, máximo 8.'],
     ['Condiciones adicionales', 'Los speeds se liquidan como auxilio Transsion según la política interna. Se liquida al validar el ROI y la activación del IMEI en DCR. Aplica para promotores activos de Infinix al menos 20 días del mes. La compañía puede modificar o cancelar el plan.']
 ];
@@ -303,8 +305,17 @@ const planValores = () => planMes() !== PLAN_ID ? { ...PLANES_HIST[planMes()].va
 const planValoresAcc = () => planMes() !== PLAN_ID ? { ...PLANES_HIST[planMes()].valoresAcc } : ({ ...DEFAULT_COMISIONES.valoresAcc, ...((typeof State !== 'undefined' && State.comisiones && State.comisiones.plan === PLAN_ID && State.comisiones.valoresAcc) || {}) });
 // Tramos con otro valor de speed por fechas y cadena: SOLO en Éxito, el Note 60 Pro vendido del 23 al 30 de noviembre paga
 // $10.000 (del 1 al 22, $20.000). En las demás cadenas sigue en $20.000 todo el mes.
-const SPEED_TRAMOS = [{ key: 'note-60-pro', desde: '2026-11-23', hasta: '2026-11-30', valor: 10000, label: 'del 23 al 30 de nov.', chains: ['exito'] }];
-const tramosFor = chain => { const m1 = viewYM() + '-01'; return SPEED_TRAMOS.filter(t => t.hasta >= m1 && (!t.chains || (chain && t.chains.includes(chain)))); };
+// Diciembre: incentivo especial NOTE 60 ($15.000) y NOTE 60 Pro ($20.000) del 19 al 31, solo en WOM y Alkosto (Centro y Pasto). Antes del 19 y en las demás cadenas rige el valor del plan.
+const SPEED_TRAMOS = [
+    { key: 'note-60-pro', desde: '2026-11-23', hasta: '2026-11-30', valor: 10000, label: 'del 23 al 30 de nov.', chains: ['exito'] },
+    { key: 'note-60', desde: '2026-12-19', hasta: '2026-12-31', valor: 15000, label: 'del 19 al 31 de dic.', chains: ['wom', 'alkosto'] },
+    { key: 'note-60-pro', desde: '2026-12-19', hasta: '2026-12-31', valor: 20000, label: 'del 19 al 31 de dic.', chains: ['wom', 'alkosto'] }
+];
+// Tramos del mes que se está viendo (los de otros meses no aplican) y, con cadena, solo los de esa cadena
+const tramosMes = () => { const ym = viewYM(); return SPEED_TRAMOS.filter(t => t.desde.slice(0, 7) <= ym && t.hasta.slice(0, 7) >= ym); };
+const tramosFor = chain => tramosMes().filter(t => !t.chains || (chain && t.chains.includes(chain)));
+// "del 1 al 18 dic." para el valor base de una referencia con tramo
+const tramoBaseLabel = t => { const d = +t.desde.slice(8) - 1, M = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sep.', 'oct.', 'nov.', 'dic.'][+t.desde.slice(5, 7) - 1]; return d >= 1 ? `del 1 al ${d} ${M}` : 'resto del mes'; };
 const tramoTag = t => t.key + '@' + t.desde;
 // Unidades de cada tramo, de la venta diaria por referencia ({ 'AAAA-MM-DD': { ref: uds } })
 function tramoUnits(drr) { const o = {}; SPEED_TRAMOS.forEach(t => { o[tramoTag(t)] = Object.entries(drr || {}).filter(([d]) => d >= t.desde && d <= t.hasta).reduce((s, [, r]) => s + (Math.round(+((r || {})[t.key]) || 0)), 0); }); return o; }

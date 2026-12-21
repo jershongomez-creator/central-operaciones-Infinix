@@ -217,7 +217,15 @@ const ZoneData = (() => {
             const S = snap.stores[st.id] = snap.stores[st.id] || { storeId: st.id, tienda: st.tienda, total: 0, ventas: {}, otros: 0, asesores: {}, refsOtras: {}, accesorios: {}, cedulas: {} };
             const cat = norm(get('category'));
             const ak = (cat && !cat.startsWith('MOBILE') && !cat.startsWith('CELULAR')) || /XPAD|XBUDS|RELOJ|WATCH|CARGADOR|AUDIF/.test(norm(get('ref'))) ? (matchAccName(get('ref')) || norm(get('ref')) || 'ACCESORIO') : null;
-            if (ak) { S.accesorios[ak] = (S.accesorios[ak] || 0) + qty; snap.rowsAcc += qty; tot.rowsAcc += qty; return; }
+            if (ak) {
+                S.accesorios[ak] = (S.accesorios[ak] || 0) + qty; snap.rowsAcc += qty; tot.rowsAcc += qty;
+                // Accesorios que paga el plan (XPAD, XBUDS, GT 5 Pro), por asesor: pagan desde la primera unidad. No crea asesores nuevos ni suma a su venta de equipos.
+                if (INFINIX_ACCESSORIES.some(a => a.key === ak)) {
+                    const posA = norm(get('position')), PA = posA && /TRAIN|FORMA|SUPERV|COORD/.test(posA) ? null : parseAdvisor(get('advisor'));
+                    if (PA && PA.nombre) { const X = S.accAs = S.accAs || {}, o = X[PA.nombre] = X[PA.nombre] || { cedula: '', acc: {} }; o.acc[ak] = (o.acc[ak] || 0) + qty; if (PA.cedula) o.cedula = PA.cedula; }
+                }
+                return;
+            }
             const mk = matchModel(get('ref'), idx);
             if (mk) S.ventas[mk] = (S.ventas[mk] || 0) + qty; else { S.otros += qty; const rn = get('ref') || '(sin referencia)'; S.refsOtras[rn] = (S.refsOtras[rn] || 0) + qty; snap.unmatchedRefs[rn] = (snap.unmatchedRefs[rn] || 0) + qty; tot.unmatchedRefs[rn] = (tot.unmatchedRefs[rn] || 0) + qty; }
             S.total += qty;
@@ -300,6 +308,7 @@ const ZoneData = (() => {
                 const D = snap.stores[d.id] = snap.stores[d.id] || { storeId: d.id, tienda: d.tienda, total: 0, ventas: {}, otros: 0, asesores: {}, refsOtras: {}, accesorios: {}, cedulas: {} };
                 D.total += S.total || 0; D.otros = (D.otros || 0) + (S.otros || 0);
                 ['ventas', 'refsOtras', 'accesorios', 'sem', 'dias', 'diasRef'].forEach(k => { if (S[k]) D[k] = addMap(D[k] || {}, S[k]); });
+                Object.entries(S.accAs || {}).forEach(([n, x]) => { const X = D.accAs = D.accAs || {}, o = X[n] = X[n] || { cedula: x.cedula || '', acc: {} }; o.acc = addMap(o.acc, x.acc); });
                 Object.values(S.asesores || {}).forEach(x => { const A = D.asesores[x.nombre] = D.asesores[x.nombre] || { nombre: x.nombre, cedula: x.cedula, total: 0, ventas: {} }; A.total += x.total || 0; A.ventas = addMap(A.ventas || {}, x.ventas); if (x.sem) A.sem = addMap(A.sem || {}, x.sem); if (x.drr) A.drr = addMap(A.drr || {}, x.drr); if (x.dr) A.dr = addMap(A.dr || {}, x.dr); if (x.semRef) A.semRef = addMap(A.semRef || {}, x.semRef); });
             }
             delete snap.stores[st.id];

@@ -374,6 +374,7 @@ registerModule('admin', (() => {
                 <div><label class="lbl">Accesorios ($ por unidad, desde la primera)</label>
                 <table class="tbl compact"><tbody>${INFINIX_ACCESSORIES.map(a => `<tr><td class="l"><b>${esc(a.name)}</b></td><td><input class="input num" type="number" step="1000" min="0" id="cm-a-${a.key}" value="${int(planValoresAcc()[a.key])}"></td></tr>`).join('')}</tbody></table></div>
             </div>
+            ${tramosMes().length ? `<p class="hint" style="margin-top:10px"><b>Tarifas especiales por cadena y fecha</b> (fijas en el código; el valor de arriba es el del plan para todas las cadenas): ${tramosMes().map(t => { const m = INFINIX_MODELS.find(x => x.key === t.key); return `${esc(m ? m.name : t.key)} ${money(t.valor)} ${esc(t.label)} · ${(t.chains || ['todas']).map(c => esc(CHAINS[c] ? CHAINS[c].name : c)).join(' y ')}`; }).join(' · ')}.</p>` : ''}
             <div class="row end" style="margin-top:12px"><button class="btn btn-primary" data-a="cfg-com">Guardar plan comisional</button></div>
         </section>
         ${isAdmin() ? `<section class="card" id="purge-box">

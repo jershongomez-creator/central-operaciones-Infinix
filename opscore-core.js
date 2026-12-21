@@ -606,6 +606,11 @@ function storeAdvisors(st) {
     const Z = typeof ZoneData !== 'undefined' ? ZoneData.forStore(st.id) : null;
     const addV = (a, x) => { if (x.dr) { a.dr = { ...(a.dr || {}) }; Object.entries(x.dr).forEach(([k, v]) => { a.dr[k] = (a.dr[k] || 0) + v; }); } if (x.drr) { a.drr = JSON.parse(JSON.stringify(a.drr || {})); Object.entries(x.drr).forEach(([d, r]) => { const o = a.drr[d] = a.drr[d] || {}; Object.entries(r).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; }); }); } if (x.lastAt && (x.lastAt > (a.lastAt || ''))) a.lastAt = x.lastAt; a.total += x.total || 0; a.ventas = { ...(a.ventas || {}) }; Object.entries(x.ventas || {}).forEach(([k, v]) => { a.ventas[k] = (a.ventas[k] || 0) + (v || 0); }); a.sem = { ...(a.sem || {}) }; Object.entries(x.sem || {}).forEach(([k, v]) => { a.sem[k] = (a.sem[k] || 0) + (v || 0); }); a.semRef = JSON.parse(JSON.stringify(a.semRef || {})); Object.entries(x.semRef || {}).forEach(([w, r]) => { const o = a.semRef[w] = a.semRef[w] || {}; Object.entries(r).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; }); }); };
     if (Z && Z.asesores) Object.values(Z.asesores).forEach(x => { const a = push(x.nombre, x.cedula); if (a) addV(a, x); });
+    // Accesorios que paga el plan, por asesor (de la data DCR): se unen al asesor que ya existe; quien solo vendió accesorios no se crea
+    if (Z && Z.accAs) Object.entries(Z.accAs).forEach(([n, x]) => {
+        const probe = { nombre: n, cedula: x.cedula }, a = out.find(o => sameAdvisor(o, probe)) || out.find(o => { const cx = advDigits(o.cedula), cp = advDigits(x.cedula); return !(cx.length >= 5 && cp.length >= 5 && cx !== cp) && o.alias.some(al => nameSubset(al, n)); });
+        if (a) { a.acc = { ...(a.acc || {}) }; Object.entries(x.acc || {}).forEach(([k, v]) => { a.acc[k] = (a.acc[k] || 0) + (v || 0); }); }
+    });
     (st.bajas || []).forEach(b => push(b.nombre, b.cedula));
     out.forEach(a => { a.activo = !isBaja(st, a.nombre, a.cedula) && !a.alias.some(n => isBaja(st, n, a.cedula)); });
     // Asesor de apoyo en otra tienda (vendió aquí pero su meta está en otra tienda de la zona): sus unidades siguen en la venta
@@ -857,7 +862,7 @@ async function boot() {
     if (cfgRad && Array.isArray(cfgRad.focoRefs)) State.radar = { ...DEFAULT_RADAR, ...cfgRad };
     if (cfgCad && Array.isArray(cfgCad.off)) State.cadenas = { off: cfgCad.off };
     if (cfgCom && cfgCom.plan === PLAN_ID) State.comisiones = { ...JSON.parse(JSON.stringify(DEFAULT_COMISIONES)), ...cfgCom, valores: { ...DEFAULT_COMISIONES.valores, ...(cfgCom.valores || {}) }, valoresAcc: { ...DEFAULT_COMISIONES.valoresAcc, ...(cfgCom.valoresAcc || {}) } };
-    else if (cfgCom && cfgCom.kpiPay) State.comisiones = { ...JSON.parse(JSON.stringify(DEFAULT_COMISIONES)), kpiPay: cfgCom.kpiPay, nota: cfgCom.nota || DEFAULT_COMISIONES.nota };   // plan anterior: se toma el oficial de noviembre
+    else if (cfgCom && cfgCom.kpiPay) State.comisiones = { ...JSON.parse(JSON.stringify(DEFAULT_COMISIONES)), kpiPay: cfgCom.kpiPay, nota: DEFAULT_COMISIONES.nota };   // plan anterior: se toma el oficial del mes (ni los valores ni la nota se arrastran)
     else if (false && cfgCom && cfgCom.valores) State.comisiones = { ...JSON.parse(JSON.stringify(DEFAULT_COMISIONES)), ...cfgCom, valores: { ...DEFAULT_COMISIONES.valores, ...cfgCom.valores }, valoresAcc: { ...DEFAULT_COMISIONES.valoresAcc, ...(cfgCom.valoresAcc || {}) } };
     // Siembra aditiva en la nube: lo que falte de la semilla (tiendas, zonas, usuarios base) se crea en un lote
     if (st.fromServer || zn.fromServer || sf.fromServer) {

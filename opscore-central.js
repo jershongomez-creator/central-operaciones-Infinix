@@ -233,6 +233,7 @@ registerModule('central', (() => {
         <section class="card ct-me"><div class="row" style="gap:14px">${advisorAvatar(s.id, d.nombre, 72)}<div class="grow"><h3 class="h2" style="margin:0">${esc(d.nombre)}</h3>
             <p class="mute">Puesto <b>${rank}</b> de ${D.length} en la tienda · aportas ${pc(aporte)} de la venta del PDV</p></div>
             <button class="btn btn-primary sm" data-ficha="${esc(d.id)}">📲 Mi tarjeta</button></div></section>
+        <section class="card ct-earn">${earnStripHTML(C)}</section>
         <section class="kpi-row">
             <div class="kpi hl"><span>Mi venta</span><b>${pa.venta}</b><small>meta ${pa.meta || '—'} · ${pc(pa.cumpl)}</small></div>
             <div class="kpi ${cumCls === 'bad' ? 'warn' : ''}"><span>A hoy debería llevar</span><b>${pa.deberiaLlevar}</b><small>${pa.venta >= pa.deberiaLlevar ? 'vas arriba ✅' : `vas ${pa.deberiaLlevar - pa.venta} abajo`}</small></div>
@@ -244,7 +245,7 @@ registerModule('central', (() => {
         ${panel('tienda', '🏬 Mi tienda esta semana y en el mes', `<div class="ct-capa"><div><small>Tienda ${curW}</small><b>${closuresZ(todayStr().slice(0, 7)).sem[curW] || 0}</b></div><div><small>Meta sem. tienda</small><b>${metaSemana(storeMetaMes(s))}</b></div><div><small>Tienda mes</small><b>${closuresZ(todayStr().slice(0, 7)).total}</b></div><div><small>Meta tienda</small><b>${storeMetaMes(s)}</b></div></div>`)}
         ${panel('mref', '📦 Mis referencias', `<div class="tbl-scroll"><table class="tbl compact"><thead><tr><th>Referencia</th><th>Mi meta</th><th>Vendidas</th><th>Cumpl.</th><th>En tienda</th></tr></thead><tbody>
             ${d.inventario.modelos.filter(m => m.meta > 0).map(m => `<tr><td class="l"><b>${esc(m.name)}</b></td><td>${m.meta || '—'}</td><td><b>${m.vendidas}</b></td><td>${m.meta ? pc(m.vendidas / m.meta) : '—'}</td><td>${m.inv}</td></tr>`).join('')}
-            </tbody></table></div><p class="hint">${C.hoy.abierto ? 'La llave (ROI 1) está abierta.' : `Te faltan ${Math.max(0, C.plan.base - pa.venta)} uds para abrir la llave (ROI 1).`} Lo que llevas ganado lo ves en la Calculadora.</p>`)}
+            </tbody></table></div><p class="hint">${C.hoy.abierto ? 'La llave (ROI 1) está abierta.' : `Te faltan ${Math.max(0, C.plan.base - pa.venta)} uds para abrir la llave (ROI 1).`} Lo que llevas ganado lo ves arriba y con más detalle en la Calculadora.</p>`)}
         ${imeiPanel(s, d)}
         ${(d.mejoras || []).length ? panel('mej', '🚀 Oportunidades de mejora', `<div class="ac-tips"><ul>${d.mejoras.slice(0, 5).map(x => `<li><i>${x.i}</i><span>${x.t}</span></li>`).join('')}</ul></div>`) : ''}
         ${panel('plan', '📜 Plan de incentivos y términos', planTerminosHTML(true).replace('<details class="acc plan-tc" open>', '<div>').replace('</details>', '</div>').replace(/<summary>.*?<\/summary>/, ''))}`;

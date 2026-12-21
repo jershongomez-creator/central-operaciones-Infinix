@@ -72,7 +72,8 @@ const Advisor = (() => {
         const KP = kpiPlan(st), vAdv = { ...(adv.ventas || {}), ...tramoUnits(adv.drr) }, fac = dim / day;
         const vProy = tramoProj(vAdv, Object.fromEntries(INFINIX_MODELS.map(m => [m.key, Math.round(int(vAdv[m.key]) * fac)])), corte);
         const vMeta = tramoProj(vAdv, Object.fromEntries(INFINIX_MODELS.map(m => [m.key, Math.max(int(vAdv[m.key]), int(T.porRef[m.key]))])), corte);
-        const comHoy = incentivo(vAdv, KP), comProy = incentivo(vProy, KP), comMeta = incentivo(vMeta, KP);
+        const accA = adv.acc || {}, accP = Object.fromEntries(Object.entries(accA).map(([k, v]) => [k, Math.round(int(v) * fac)]));      // accesorios del asesor (pagan desde la primera unidad)
+        const comHoy = incentivo(vAdv, KP, accA), comProy = incentivo(vProy, KP, accP), comMeta = incentivo(vMeta, KP, accP);
         const porDia = u => left > 0 ? +(Math.max(0, u - venta) / left).toFixed(1) : Math.max(0, u - venta);
         const comision = { plan: KP, hoy: comHoy, proy: comProy, meta: comMeta, ritmoBase: porDia(KP.base), ritmo400: porDia(KP.k400), ritmo700: porDia(KP.k700) };
         const vu = 0;
@@ -325,14 +326,14 @@ registerModule('calc', (() => {
     // Prellenado: 1) data de zona por asesor · 2) cierres de la tienda (si es el único asesor) · 3) en cero
     function prefill() { return enMes(prefill0); }
     function prefill0() {
-        const st = currentStore(); units = {}; src = '';
+        const st = currentStore(); units = {}; src = ''; accU = {};
         targets = cerrado() ? {} : loadTargets(st);
         const Z = ZoneData.forStore(st.id);
         if (Z && Z.asesores) {
             // Todo lo que el DCR tiene a nombre del asesor: en su tienda (con las variantes de su nombre) y en otras tiendas de la zona
             const A = storeAdvisors(st).find(a => a.asignado && a.alias.some(n => sameName(n, asesor)));
             if (A && ((A.total || 0) > 0 || Object.keys(A.ventas || {}).length)) {
-                units = { ...A.ventas, ...tramoUnits(A.drr) };
+                units = { ...A.ventas, ...tramoUnits(A.drr) }; accU = { ...(A.acc || {}) };
                 const otras = (A.otras || []).filter(o => o.total > 0);
                 src = `data DCR de la zona del ${Z.corte} (${esc(A.nombre)}${otras.length ? ' · incluye ' + otras.map(o => `${o.total} uds vendidas en ${esc(o.tienda)}`).join(', ') : ''})`;
             }
@@ -343,6 +344,7 @@ registerModule('calc', (() => {
         }
         $$('#view tr[data-ref]').forEach(tr => { if (int(units[tr.dataset.ref]) > 0) tr.hidden = false; });      // vendió una referencia que no está en la lista: se muestra
         INFINIX_MODELS.forEach(m => { const i = $('#cc-u-' + m.key); if (i) i.value = int(units[m.key]); const t = $('#cc-t-' + m.key); if (t) t.value = int(targets[m.key]); });
+        INFINIX_ACCESSORIES.forEach(a => { const i = $('#cc-a-' + a.key); if (i) i.value = int(accU[a.key]); const tr = $('#view tr[data-acc="' + a.key + '"]'); if (tr && int(accU[a.key]) > 0) { tr.hidden = false; const h = $('#view tr[data-acchead]'); if (h) h.hidden = false; } });
         $('#cc-src').innerHTML = src ? `Unidades tomadas de <b>${src}</b>. Ajústalas si tienes ventas que aún no están en la data.` : 'No hay data de zona ni cierres de este asesor: escribe tus unidades.';
         paint();
     }
@@ -507,12 +509,19 @@ function buildAdvisorCanvas(stage, D, autor) {
 // Términos y condiciones del plan (desplegable)
 // Términos del plan: en una tienda solo se muestra lo que le aplica a su cadena (el cambio del Note 60 Pro es solo Éxito).
 // Sin tienda (líderes), se muestra todo indicando la cadena.
+// Franja "Llevas ganado" (tarjeta del asesor y Mi central): lo liquidado a la fecha, desglose y proyección a cierre
+function earnStripHTML(C) {
+    if (!C || !C.hoy) return '';
+    const H = C.hoy, P = C.proy || {}, parts = [`speeds ${money(H.speeds)}`, H.kpi ? `ROI ${money(H.kpi)}` : '', H.acc ? `accesorios ${money(H.acc)}` : ''].filter(Boolean).join(' + ');
+    const lock = !H.abierto && H.speedsBloq > 0 ? `<em class="lock">🔒 ${money(H.speedsBloq)} en speeds se liberan al abrir la llave: te faltan ${H.faltaBase} uds (ROI 1)</em>` : '';
+    return `<div class="fa-earn"><div class="fa-earn-main"><span>💰 LLEVAS GANADO</span><b>${money(H.total)}</b><small>${esc(parts)}</small>${lock}</div><div class="fa-earn-pr"><span>Proyección a cierre</span><b>${money(P.total)}</b><small>a tu ritmo actual</small></div></div>`;
+}
 function planTerminosHTML(open, st) {
     const V = planValores(), A = planValoresAcc(), s = st || (typeof currentStore === 'function' ? currentStore() : null), ch = s ? normLogoKey(s.logoKey) : '';
-    const T = k => s ? tramosFor(ch).filter(t => t.key === k) : SPEED_TRAMOS.filter(t => t.key === k);
+    const T = k => s ? tramosFor(ch).filter(t => t.key === k) : tramosMes().filter(t => t.key === k);
     const solo = t => !s && t.chains ? ` · solo ${t.chains.map(c => CHAINS[c] ? CHAINS[c].name : c).join(', ')}` : '';
     return `<details class="acc plan-tc" ${open ? 'open' : ''}><summary><span>📜 Incentivos por modelo y términos del plan</span></summary>
-        <div class="plan-speeds">${INFINIX_MODELS.filter(m => V[m.key]).map(m => T(m.key).length ? `<div><span>${esc(m.name)} <small>del 1 al 22 nov.${s ? '' : ' (otras cadenas: todo el mes)'}</small></span><b>${money(V[m.key])}</b></div>${T(m.key).map(t => `<div class="sp-tramo"><span>${esc(m.name)} <small>${esc(t.label)}${solo(t)}</small></span><b>${money(t.valor)}</b></div>`).join('')}` : `<div><span>${esc(m.name)}</span><b>${money(V[m.key])}</b></div>`).join('')}${INFINIX_ACCESSORIES.map(a => `<div class="acc-i"><span>${esc(a.name)}</span><b>${money(A[a.key])}</b></div>`).join('')}</div>
+        <div class="plan-speeds">${INFINIX_MODELS.filter(m => V[m.key]).map(m => T(m.key).length ? `<div><span>${esc(m.name)} <small>${tramoBaseLabel(T(m.key)[0])}${s ? '' : ' (otras cadenas: todo el mes)'}</small></span><b>${money(V[m.key])}</b></div>${T(m.key).map(t => `<div class="sp-tramo"><span>${esc(m.name)} <small>${esc(t.label)}${solo(t)}</small></span><b>${money(t.valor)}</b></div>`).join('')}` : `<div><span>${esc(m.name)}</span><b>${money(V[m.key])}</b></div>`).join('')}${INFINIX_ACCESSORIES.map(a => `<div class="acc-i"><span>${esc(a.name)}</span><b>${money(A[a.key])}</b></div>`).join('')}</div>
         <ul class="plan-terms">${planTerminos().filter(x => !x[2] || !s || x[2].includes(ch)).map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join('')}</ul></details>`;
 }
 
@@ -549,6 +558,7 @@ function advisorCardHTML(D, uid) {
         <div class="fa-kpi"><span>Proyección a cierre</span><b>${pa.proy}<small> uds</small></b><em>${pa.proyCumpl == null ? 'a este ritmo' : pc(pa.proyCumpl) + ' de tu meta'}</em></div>
         <div class="fa-kpi"><span>Evaluaciones</span><b class="${prom == null ? '' : prom >= (State.radar.notaMin || 80) ? 'g' : 'r'}">${prom == null ? dash : prom}<small>${prom == null ? '' : '/100'}</small></b><em>${hechas} de ${W.length} realizadas${noH ? ` · ${noH} pendiente${noH > 1 ? 's' : ''}` : ''}</em></div>
     </div>
+    ${earnStripHTML(C)}
     <div class="fa-pace">
         <div class="fa-bar"><div class="fa-fill ${cumCls}" style="width:${fill}%"></div>${pa.meta ? `<div class="fa-mark" style="left:${mark}%"><b>a hoy ${pc(pa.esperado)}</b></div>` : ''}</div>
         <div class="fa-pace-t">Ritmo: llevas <b>${pa.ritmoActual}</b> uds por día${pa.meta && pa.brechaUds ? ` y necesitas <b>${Math.ceil(pa.ritmoReq)}</b> por día para cumplir tu meta` : ''}. Esta semana: <b class="w-${wowCls(D.wow)}">${wowTxt(D.wow)}</b> vs. la semana pasada (${D.wow ? D.wow.cur + ' vs ' + D.wow.prev : ''}).</div>
