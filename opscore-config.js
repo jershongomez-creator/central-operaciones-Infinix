@@ -3,7 +3,7 @@
 // Todo lo editable por negocio vive en este archivo.
 // ============================================================================
 
-const OPS_VERSION = '1.31.0';
+const OPS_VERSION = '1.32.0';
 const APP_NAME = 'Central de Operaciones';
 
 // --- Firebase: proyecto propio de OpsCore -------------------------------------
@@ -78,26 +78,30 @@ const ROLES = {
 };
 // Permisos extra por usuario (staff_users.extraModules): por ejemplo un supervisor que también es formador (Evaluaciones).
 const EXTRA_MODULES = { evals: '🎓 Evaluaciones (cargar y revisar)' };
+// Panel oculto «Preparación de visita»: solo el Administrador y el usuario TRC0002 (Formación Santander). No es un módulo de ningún rol.
+const PREP_USERS = ['TRC0002'];
+const canPrep = (s = (typeof State !== 'undefined' ? State.session : null)) => !!s && s.type === 'staff' && (s.rol === 'admin' || [s.dcr, s.userId].some(x => PREP_USERS.includes(String(x || '').trim().toUpperCase())));
 function userModules(s) {
     s = s || (typeof State !== 'undefined' && State.session); if (!s || !ROLES[s.rol]) return [];
     const base = ROLES[s.rol].modules.slice(), u = s.type === 'staff' && typeof State !== 'undefined' ? (State.staff || []).find(x => x.id === s.userId) : null;
     const extra = ((u && u.extraModules) || s.extraModules || []).filter(m => EXTRA_MODULES[m] && !base.includes(m));
     if (extra.includes('evals')) base.splice(Math.max(0, base.indexOf('datos')), 0, 'evals');
+    if (canPrep(s) && !base.includes('prep')) base.splice(base.includes('m3') ? base.indexOf('m3') + 1 : base.length, 0, 'prep');
     return base;
 }
 const userHas = m => userModules().includes(m);
 // Menú: "Reportes" reúne todos los reportes; Reportes de venta y Central de reportes se abren desde allí (no ocupan el menú)
 const NAV_HIDDEN = ['ventas', 'm4'];
 const NAV_PARENT = { ventas: 'reportes', m4: 'reportes' };
-const NAV_ICON = { zona: '📍', reportes: '📊', evals: '🎓', m2: '☀️', m3: '🏬', m5: '🧮', datos: '📂', admin: '⚙️', m1: '🧾', parcial: '⏱️', central: '👤', adm: '📁', calc: '💰', obseq: '🎁', ventas: '📈', m4: '🗂️' };
-const NAV_SHORT = { zona: 'Zona', reportes: 'Reportes', evals: 'Evaluaciones', m2: 'Plan', m3: 'Visita', m5: 'Simulador', datos: 'Cargar', admin: 'Gestión', m1: 'Cierre', parcial: 'Parcial', central: 'Mi central', adm: 'Administrativo', calc: 'Calculadora', obseq: 'Obsequios' };
-const NAV_DESC = { zona: 'Radar de asesores y tiendas, share y competencia', reportes: 'Todos los reportes en un solo lugar', evals: 'Notas semanales y quién falta', m2: 'Plan de trabajo del día', m3: 'Visita y auditoría de PDV', m5: 'Simulador de venta y comisión', datos: 'Data plana, malla, targets y novedades', admin: 'Tiendas, asesores, equipo y configuración', m1: 'Cierre del día (y semanal si faltan días)', parcial: 'Parcial de venta para el grupo', central: 'Venta de la tienda y de cada asesor', adm: 'Acta, samples, visibilidad y planilla', calc: 'Cuánto llevas y cuánto ganas', obseq: 'Merchandising recibido y legalizaciones' };
+const NAV_ICON = { prep: '🎯', zona: '📍', reportes: '📊', evals: '🎓', m2: '☀️', m3: '🏬', m5: '🧮', datos: '📂', admin: '⚙️', m1: '🧾', parcial: '⏱️', central: '👤', adm: '📁', calc: '💰', obseq: '🎁', ventas: '📈', m4: '🗂️' };
+const NAV_SHORT = { prep: 'Prep. visita', zona: 'Zona', reportes: 'Reportes', evals: 'Evaluaciones', m2: 'Plan', m3: 'Visita', m5: 'Simulador', datos: 'Cargar', admin: 'Gestión', m1: 'Cierre', parcial: 'Parcial', central: 'Mi central', adm: 'Administrativo', calc: 'Calculadora', obseq: 'Obsequios' };
+const NAV_DESC = { prep: 'Checklist, evaluación y registro de capacitación por asesor', zona: 'Radar de asesores y tiendas, share y competencia', reportes: 'Todos los reportes en un solo lugar', evals: 'Notas semanales y quién falta', m2: 'Plan de trabajo del día', m3: 'Visita y auditoría de PDV', m5: 'Simulador de venta y comisión', datos: 'Data plana, malla, targets y novedades', admin: 'Tiendas, asesores, equipo y configuración', m1: 'Cierre del día (y semanal si faltan días)', parcial: 'Parcial de venta para el grupo', central: 'Venta de la tienda y de cada asesor', adm: 'Acta, samples, visibilidad y planilla', calc: 'Cuánto llevas y cuánto ganas', obseq: 'Merchandising recibido y legalizaciones' };
 // En el celular, la barra de abajo muestra estas 4 (las demás quedan en "Más")
 const NAV_PRIMARY = { asesor: ['m1', 'parcial', 'central', 'calc'], supervisor: ['zona', 'reportes', 'm2', 'm3'], formador: ['zona', 'reportes', 'm2', 'm3'], coordinador: ['zona', 'reportes', 'evals', 'datos'], gerente: ['reportes', 'zona', 'datos', 'admin'], admin: ['zona', 'reportes', 'm2', 'datos'] };
 const STAFF_ROLES = ['supervisor', 'formador', 'coordinador', 'gerente', 'admin'];
 const MODULE_LABELS = {
     m1: 'Cierre diario', m2: 'Plan de trabajo', m3: 'Visita PDV',
-    m4: 'Central de reportes', m5: 'Simulador', admin: 'Gestión', datos: 'Cargar datos', ventas: 'Reportes de venta', zona: 'Análisis de zona', calc: 'Calculadora', evals: 'Evaluaciones', central: 'Mi central', adm: 'Cargas administrativas', parcial: 'Parcial de venta', reportes: 'Reportes', obseq: 'Obsequios'
+    prep: 'Preparación de visita', m4: 'Central de reportes', m5: 'Simulador', admin: 'Gestión', datos: 'Cargar datos', ventas: 'Reportes de venta', zona: 'Análisis de zona', calc: 'Calculadora', evals: 'Evaluaciones', central: 'Mi central', adm: 'Cargas administrativas', parcial: 'Parcial de venta', reportes: 'Reportes', obseq: 'Obsequios'
 };
 
 // Claves iniciales (solo su hash SHA-256; el Administrador las cambia en Gestión › Configuración).

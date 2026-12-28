@@ -348,6 +348,16 @@ Resultado: quién presentó, quién falta, quién repitió y con qué notas, pro
 - Foto del asesor: botones **Cámara** y **Galería** (antes solo abría la cámara frontal). Quitar una foto ya la quita también en la nube.
 - Pesos: evidencias del reporte ≤ 260 KB y miniaturas ≤ 150 KB (3 caben de sobra en el documento de 1 MB), foto del asesor ≤ 60 KB, cargas administrativas ≤ 850 KB. Si algo pasa de 1 MB, la app lo dice en vez de quedarse "guardado en el teléfono".
 
+## 5af. v1.32.0 · panel oculto "Preparación de visita" (solo Administrador y TRC0002)
+- **Quién lo ve**: únicamente el Administrador y el usuario **TRC0002** (`PREP_USERS` y `canPrep()` en `opscore-config.js`). No pertenece a ningún cargo: aparece en "Más" y `navigate('prep')` lo rechaza para cualquier otro usuario. Para dar acceso a otra persona se agrega su código en `PREP_USERS`. La app no usa Firebase Auth, así que el ocultamiento es de la interfaz (no es un candado de base de datos).
+- **Programa**: los 24 temas de las e-cards de capacitación (8 fichas Infinix, 8 duelos contra el rival, mesa lista, venta en 5 pasos, mapeo de competencia, IVA, tecnología, IA, lanzamientos 2027 y "Así te pueden evaluar") convertidos en preguntas (respondió bien / no supo) y chulitos de ejecución, con la respuesta esperada a la vista. Está en `opscore-prep.js` (`TEMAS`).
+- **Flujo en el PDV**: Más › Preparación de visita › tienda › asesor › abrir cada tema y marcar ✓ / ✗. Cada tema queda **Listo** (todo respondido y nota ≥ 80), **En trabajo**, **Por revisar** o **No revisar** (se excluye del cálculo). Además se marca si entregó la tarea (📎) y si confirmó "Recibido y leído", y se escribe la observación de refuerzo.
+- **Nota y seguimiento**: nota por tema, nota promedio y % de preparación por asesor y por tienda. Mientras queden temas pendientes el sistema programa el **próximo trabajo** (hoy + 2 días, editable); en el inicio aparece "Toca trabajar con ellos" con los asesores vencidos. Cuenta regresiva a la fecha de la visita.
+- **Mesa del PDV**: checklist por tienda (samples, precios, material, orden, uniforme, fotos recibidas, mapeo de competencia) con ✓ / ✗ / ➖.
+- **Soporte**: "Registrar sesión" guarda fecha, hora, quién la hizo, vía (presencial, videollamada, llamada o WhatsApp), temas con su nota, notas y la **firma del asesor con el dedo** (opcional, imagen pequeña). Se consulta por mes en la pestaña Registro. "Simulacro de la visita" lanza 10 preguntas al azar y también queda registrado.
+- **Constancia en imagen** (WhatsApp / guardar) por sesión o por asesor y mes, con el estado por tema, las fechas y las firmas.
+- **Datos**: se guardan en `opscore_config` (colección ya permitida en las reglas; no hay que republicar reglas): `prep_<tienda>` (estado), `prep_<tienda>_<AAAA-MM>` (registro), `prep_idx` (resumen del inicio) y `prep_cfg` (fecha de visita). Funciona sin conexión y se sincroniza solo.
+
 ## 5ae. v1.31.0 · plan de incentivos de diciembre completo y tarifa especial WOM / Alkosto
 - **Plan completo de diciembre** (`DEFAULT_COMISIONES` en `opscore-config.js`, `PLAN_ID = 'dic2026b'`): SMART 20 $6.000 · HOT 70 $11.000 · HOT 70 Pro 5G $14.000 · NOTE EDGE $14.000 · NOTE 60 $8.000 · NOTE 60 PRO $10.000 · GT 50 PRO $25.000 · NOTE 60 ULTRA $60.000. Accesorios desde la primera unidad: XPAD 30 $10.000 · GT5 Pro $2.000 · XBUDS H5 $2.000. HOT 60 Pro+ no está en el plan: suma al ROI y paga $0. Al cambiar el `PLAN_ID` se descartan los valores que el Administrador hubiera guardado del plan anterior.
 - **Incentivo especial WOM y Alkosto (Centro y Pasto)**: NOTE 60 $15.000 y NOTE 60 Pro $20.000 por unidad vendida del 19 al 31 de diciembre (`SPEED_TRAMOS`, mismo mecanismo del Note 60 Pro de Éxito en noviembre). Del 1 al 18 y en las demás cadenas rige el valor del plan. Las reglas del ROI se mantienen (solo se paga con la llave abierta) y solo cuentan IMEI activados. Los tramos solo aplican al mes que se está viendo.
@@ -449,6 +459,7 @@ GitHub Pages gratuito publica repositorios **públicos**: el código queda visib
 | `opscore-admin.js`, `opscore-demo.js` | Gestión y datos de demostración |
 | `opscore-cargas.js`, `opscore-real.js` | Cargar datos: target, malla, novedades y data real por cadena |
 | `opscore-ventas.js`, `opscore-plan-roles.js` | Reportes de venta y planes/cierres por cargo |
+| `opscore-prep.js` | Panel oculto Preparación de visita (solo Administrador y TRC0002) |
 | `opscore-adm.js` | Cargas administrativas de la tienda y ficha administrativa del PDV |
 | `opscore-assets.js` | Logos embebidos (necesarios para exportar imágenes) |
 | `sw.js`, `manifest.json`, `logo-512.png` | Instalación como app |
