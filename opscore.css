@@ -1310,3 +1310,5 @@ label.btn.loading:not(.adm-up)::after { content: ' …'; }
 .pv-prl { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .pv-pr { display: flex; align-items: center; gap: 10px; text-align: left; background: #fff; border: 1px solid #E2E8F0; border-radius: 12px; padding: 9px 10px; font: inherit; color: inherit; cursor: pointer; } .pv-pr b { flex: 1; font-size: 14px; } .pv-pr small { color: #64748B; }
 .pv-pr.fresh { background: #F8FAFC; border-style: dashed; flex-wrap: wrap; } .pv-pr.fresh b { flex: 1 1 60%; }
+.pv-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; } .pv-acts .btn { flex: 1 1 auto; }
+.pv-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: #FEF3C7; border: 1px solid #FCD34D; color: #78350F; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }

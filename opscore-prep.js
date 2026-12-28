@@ -120,7 +120,9 @@ const Prep = (() => {
     const TEMA = Object.fromEntries(TEMAS.map(t => [t.id, t]));
     // Checklist de la mesa y la competencia del PDV (e-cards 17 y 19): se marca por tienda
     const PDV = [
-        { g: 'Mesa y exhibición', items: [['m1', 'Samples encendidos y cargados'], ['m10', 'Samples limpios'], ['m2', 'Samples sin cuentas ni claves personales'], ['m8', 'Fichas técnicas de todos los equipos'], ['m3', 'Marcación y precio correctos en cada equipo'], ['m4', 'Material vigente, sin promos vencidas'], ['m5', 'Orden por gama, sin equipos ajenos'], ['m6', 'Asesores con uniforme e identificación'], ['m7', 'Recibí las 3 fotos de hoy (mesa, precios y samples)']] },
+        { g: 'Presentación', items: [['p1', 'Uniforme completo y limpio'], ['p2', 'Carné / identificación visible'], ['p3', 'Presentación personal y puesto de trabajo en orden']] },
+        { g: 'Mesa', items: [['m3', 'Marcación y precio correctos en cada equipo'], ['m8', 'Fichas técnicas de todos los equipos'], ['m4', 'Material vigente, sin promos vencidas'], ['m5', 'Orden por gama, sin equipos ajenos'], ['m11', 'Mesa limpia y despejada (sin objetos personales)'], ['m7', 'Recibí las 3 fotos de hoy (mesa, precios y samples)']] },
+        { g: 'Samples y demos', items: [['m1', 'Samples encendidos'], ['m12', 'Samples con la batería cargada'], ['m13', 'Cargadores y cables de exhibición funcionando'], ['m10', 'Samples limpios (pantalla y cuerpo)'], ['m2', 'Sin cuentas ni claves personales'], ['d1', 'Demos listos en cada equipo (video, cámara, juego o función)']] },
         { g: 'Competencia', items: [['k1', 'Formato de mapeo recibido (stand, modelos y precios, obsequios, promotor, más vendida)'], ['k2', 'Video de 60 s recibido (si la tienda lo permite)'], ['k3', 'Sé dónde está cada marca en la tienda'], ['k4', 'Precios de la competencia anotados']] }
     ];
     const PDV_IDS = PDV.flatMap(x => x.items.map(i => i[0]));
@@ -255,13 +257,15 @@ const Prep = (() => {
     }
     // Checklist de la tienda: filas con Sí / Regular / No / No revisar
     function pdvHTML() {
-        const P = ST.pdv, c = P.c || {}, G = PDV[pdvSub] || PDV[0], pc = pdvPct(P);
+        const P = ST.pdv, c = P.c || {}, G = PDV[pdvSub] || PDV[0], vieja = P.f && P.f !== todayStr() && PDV_IDS.some(i => typeof c[i] === 'number');
         const cnt = g => g.items.filter(i => typeof c[i[0]] === 'number').length + '/' + g.items.length;
-        return `<section class="card"><div class="row between" style="gap:10px"><div class="pv-sub">${PDV.map((g, i) => `<button class="pv-chip ${pdvSub === i ? 'on' : ''}" data-a="sub" data-v="${i}">${esc(g.g)} <small>${cnt(g)}</small></button>`).join('')}</div>${ring(pdvNota(P), 'sm')}</div>
+        return `<section class="card">${vieja ? `<div class="pv-banner"><span>⚠️ Este checklist es de la visita del <b>${esc(fechaLarga(P.f))}</b>.</span><button class="btn btn-primary sm" data-a="nueva">🔄 Empezar el de hoy</button></div>` : ''}
+            <div class="row between" style="gap:10px"><div class="pv-sub">${PDV.map((g, i) => `<button class="pv-chip ${pdvSub === i ? 'on' : ''}" data-a="sub" data-v="${i}">${esc(g.g)} <small>${cnt(g)}</small></button>`).join('')}</div>${ring(pdvNota(P), 'sm')}</div>
             <p class="pv-leg">✓ Sí · ½ Regular · ✗ No · ➖ No revisar</p>
             <div class="pv-chk">${G.items.map(([id, txt]) => `<div class="pv-row"><span>${esc(txt)}</span>${tri4(id, c[id])}</div>`).join('')}</div>
             <textarea class="input" id="pv-pobs" rows="2" placeholder="Observaciones de la tienda: qué falta corregir antes de la visita…">${esc(P.obs || '')}</textarea>
-            <p class="hint">${P.f ? 'Última revisión: ' + esc(fechaLarga(P.f)) + (P.por ? ' · ' + esc(P.por) : '') : 'Aún no se ha revisado esta tienda.'}</p></section>`;
+            <div class="pv-acts"><button class="btn btn-primary" data-a="repv">📄 Reporte de la visita (con firma)</button><button class="btn btn-ghost" data-a="nueva">🔄 Nueva visita</button></div>
+            <p class="hint">${P.f ? 'Última revisión: ' + esc(fechaLarga(P.f)) + (P.por ? ' · ' + esc(P.por) : '') : 'Aún no se ha revisado esta tienda.'}${P.arch ? ' · ✔ reporte guardado' : ''}</p></section>`;
     }
     const tri4 = (id, v) => `<span class="pv-tri">${[[1, '✓', 'g', 'Sí'], [0.5, '½', 'a', 'Regular'], [0, '✗', 'r', 'No'], [-1, '➖', 'n', 'No revisar']].map(([n, l, k, t]) => `<button class="${k} ${v === n ? 'on' : ''}" data-a="pc" data-i="${esc(id)}" data-v="${n}" title="${t}">${l}</button>`).join('')}</span>`;
 
@@ -271,6 +275,7 @@ const Prep = (() => {
         if (topicId && TEMA[topicId] && TEMA[topicId].g === g) return topicHTML(TEMA[topicId], A);
         const ok = ts.filter(T => topicStat(T, A.t[T.id]).s === 'ok').length;
         return `<section class="card"><div class="row between" style="gap:10px"><div class="pv-sm"><h3 class="h3" style="margin:0">${G.icon} ${esc(G.nombre)}</h3><small>${ok} de ${ts.length} listos · toca un tema y hazle las preguntas</small></div>${ring(gNota(g, A), 'sm')}</div>
+            <div class="pv-acts" style="margin-top:10px"><button class="btn btn-ghost" data-a="rep" data-g="${g}">📄 Reporte de avance con firma</button></div>
             <div class="pv-tiles">${ts.map(T => { const d = A.t[T.id] || {}, r = topicStat(T, d);
                 return `<button class="pv-tile ${r.s}" data-a="topic" data-id="${T.id}"><span class="pv-tt"><span class="pv-n">${pad2(T.n)}</span>${ring(r.nota, 'xs')}</span><b>${esc(T.titulo)}</b><small>${esc(T.sub || T.tipo)}</small><span class="pv-st ${r.s}">${STAT_LBL[r.s]}</span>${d.ev ? '<i class="pv-clip">📎</i>' : ''}</button>`; }).join('')}</div></section>`;
     }
@@ -340,16 +345,28 @@ const Prep = (() => {
         LOG.sessions = LOG.sessions || {};
     }
     const sessList = () => Object.values((LOG && LOG.sessions) || {}).sort((a, b) => (b.f + b.h).localeCompare(a.f + a.h));
+    const tipoLbl = s => s.tipo === 'simulacro' ? '🎲 Simulacro' : s.tipo === 'rep' ? '📄 Reporte ' + ((s.rep && s.rep.lbl) || '') : s.tipo === 'visita' ? '🏬 Visita' : '📝 Sesión';
     function logHTML() {
         const base = todayStr().slice(0, 7), meses = [0, 1, 2].map(i => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); return dstr(d).slice(0, 7); });
         const L = sessList();
         return `<div class="row between wrap" style="gap:8px"><h3 class="h3">📜 Registro de lo trabajado</h3><div class="pv-chips">${meses.map(m => `<button class="pv-chip ${ym === m ? 'on' : ''}" data-a="ym" data-v="${m}">${esc(mesLargo(m).split(' ')[0])}</button>`).join('')}</div></div>
             <p class="hint">Cada sesión queda con fecha, hora, quién la hizo, los temas, la nota y la firma del asesor. Es tu soporte si alguien dice que no lo capacitaron.</p>
-            ${L.length ? `<div class="pv-logl">${L.map(s => `<div class="pv-ls"><div class="row between wrap" style="gap:6px"><b>${esc(s.adv)}</b><span class="pv-st ${s.tipo === 'simulacro' ? 'trab' : 'ok'}">${s.tipo === 'simulacro' ? '🎲 Simulacro' : '📝 Sesión'} · nota ${s.nota == null ? '—' : s.nota}</span></div>
+            ${L.length ? `<div class="pv-logl">${L.map(s => `<div class="pv-ls"><div class="row between wrap" style="gap:6px"><b>${esc(s.adv)}${s.sinFirma && s.tipo !== 'sesion' ? ' <small class="mute">(sin firma)</small>' : ''}</b><span class="pv-st ${s.tipo === 'simulacro' ? 'trab' : 'ok'}">${tipoLbl(s)} · ${s.tipo === 'visita' ? 'cumple' : 'nota'} ${s.nota == null ? '—' : s.nota}${s.tipo === 'visita' ? '%' : ''}</span></div>
                 <small>${esc(fechaLarga(s.f))} · ${esc(s.h)} · ${esc(s.via || '')} · por ${esc(s.por || '')}</small>
                 <small>${s.temas && s.temas.length ? esc(s.temas.map(t => `${pad2(t.n)} ${t.t}${t.nota != null ? ' (' + t.nota + ')' : ''}${t.ev ? ' 📎' : ''}`).join(' · ')) : ''}</small>
-                ${s.obs ? `<small class="pv-obsl">“${esc(s.obs)}”</small>` : ''}
-                <div class="row wrap" style="gap:8px;align-items:center">${s.firma ? `<img class="pv-firma" src="${s.firma}" alt="Firma">` : '<small class="mute">Sin firma</small>'}<button class="btn btn-ghost sm" data-a="constS" data-id="${esc(s.id)}">📲 Constancia</button></div></div>`).join('')}</div>` : `<p class="empty">No hay sesiones registradas en ${esc(mesLargo(ym))}.</p>`}`;
+                ${s.tipo === 'visita' ? `<small>${esc(s.tienda || '')}</small>` : ''}${s.obs ? `<small class="pv-obsl">“${esc(s.obs)}”</small>` : ''}
+                <div class="row wrap" style="gap:8px;align-items:center">${s.firma ? `<img class="pv-firma" src="${s.firma}" alt="Firma">` : '<small class="mute">Sin firma</small>'}<button class="btn btn-ghost sm" data-a="constS" data-id="${esc(s.id)}">${s.tipo === 'rep' || s.tipo === 'visita' ? '📄 Ver reporte' : '📲 Constancia'}</button></div></div>`).join('')}</div>` : `<p class="empty">No hay sesiones registradas en ${esc(mesLargo(ym))}.</p>`}`;
+    }
+    function sigPad(m) {
+        const cv = $('#pv-sig', m), cx = cv.getContext('2d'); let drawing = false, inked = false;
+        const blank = () => { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.strokeStyle = '#0F172A'; cx.lineWidth = 3; cx.lineCap = 'round'; cx.lineJoin = 'round'; };
+        blank();
+        const pt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+        cv.addEventListener('pointerdown', e => { drawing = true; inked = true; const [x, y] = pt(e); cx.beginPath(); cx.moveTo(x, y); cv.setPointerCapture && cv.setPointerCapture(e.pointerId); e.preventDefault(); });
+        cv.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pt(e); cx.lineTo(x, y); cx.stroke(); e.preventDefault(); });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => cv.addEventListener(ev, () => { drawing = false; }));
+        const clr = $('#pv-clr', m); if (clr) clr.onclick = () => { blank(); inked = false; };
+        return { inked: () => inked, data() { if (!inked) return ''; const t = document.createElement('canvas'); t.width = 320; t.height = 113; const c2 = t.getContext('2d'); c2.fillStyle = '#fff'; c2.fillRect(0, 0, 320, 113); c2.drawImage(cv, 0, 0, 320, 113); return t.toDataURL('image/jpeg', 0.65); } };
     }
     async function registrar(A, a) {
         const pend = (A.pendLog || []).filter(id => TEMA[id]);
@@ -363,18 +380,11 @@ const Prep = (() => {
             <label class="pv-lbl">Firma del asesor <small class="mute">(opcional, con el dedo)</small></label><canvas id="pv-sig" class="pv-sig" width="480" height="170"></canvas>
             <div class="row between" style="margin-top:6px"><button class="btn btn-ghost sm" id="pv-clr">Borrar firma</button><span class="mute" style="font-size:12px">Quedan guardados la fecha, la hora y tu nombre</span></div>
             <div class="row end wrap" style="gap:8px;margin-top:12px"><button class="btn btn-ghost" data-no>Cancelar</button><button class="btn btn-primary" data-ok>✅ Guardar registro</button></div>`);
-        const cv = $('#pv-sig', m), cx = cv.getContext('2d'); let drawing = false, inked = false;
-        cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.strokeStyle = '#0F172A'; cx.lineWidth = 3; cx.lineCap = 'round'; cx.lineJoin = 'round';
-        const pt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
-        cv.addEventListener('pointerdown', e => { drawing = true; inked = true; const [x, y] = pt(e); cx.beginPath(); cx.moveTo(x, y); cv.setPointerCapture && cv.setPointerCapture(e.pointerId); e.preventDefault(); });
-        cv.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pt(e); cx.lineTo(x, y); cx.stroke(); e.preventDefault(); });
-        ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => cv.addEventListener(ev, () => { drawing = false; }));
-        $('#pv-clr', m).onclick = () => { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); inked = false; };
+        const sig = sigPad(m);
         $('[data-no]', m).onclick = () => closeModal(m);
         $('[data-ok]', m).onclick = async () => {
             const f = todayStr(), h = hhmm(), id = 's' + Date.now().toString(36);
-            let firma = '';
-            if (inked) { const t = document.createElement('canvas'); t.width = 240; t.height = 85; const c2 = t.getContext('2d'); c2.fillStyle = '#fff'; c2.fillRect(0, 0, 240, 85); c2.drawImage(cv, 0, 0, 240, 85); firma = t.toDataURL('image/jpeg', 0.6); }
+            const firma = sig.data();
             const rec = { id, f, h, por: me().nombre, porId: me().userId || '', adv: a.nombre, cedula: a.cedula || '', k: a.k, via: $('#pv-via', m).value, obs: $('#pv-sobs', m).value.trim(), nota, temas, firma, tipo: 'sesion', storeId, tienda: store().tienda };
             const ymm = f.slice(0, 7); await loadLog(ymm); LOG.sessions[id] = rec; LOG.storeId = storeId; LOG.mes = ymm;
             try { await Data.set(COL.config, `prep_${storeId}_${ymm}`, { storeId, mes: ymm, sessions: { [id]: rec } }, true); } catch (e) { toast('Guardado en el equipo; se sube cuando haya conexión.', 'warn'); }
@@ -415,6 +425,72 @@ const Prep = (() => {
             $$('[data-r]', box).forEach(b => b.onclick = () => { res[k] = b.dataset.r === '1'; k++; paintQ(); });
         };
         paintQ();
+    }
+
+    // ---- Reportes con firma y fecha del asesor (constancia de preparación) ---------------------
+    const REP_LBL = { portafolio: 'Marca', duelos: 'Competencia', ejecucion: 'Venta', mercado: 'Mercado' };
+    const mkRec = (a, extra) => ({ id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 99), f: todayStr(), h: hhmm(), por: me().nombre, porId: me().userId || '', adv: a ? a.nombre : '(sin firma)', cedula: a ? a.cedula || '' : '', k: a ? a.k : '', storeId, tienda: store().tienda, via: 'Reporte', ...extra });
+    async function guardarRec(rec) {
+        const ymm = rec.f.slice(0, 7);
+        try { await Data.set(COL.config, `prep_${storeId}_${ymm}`, { storeId, mes: ymm, sessions: { [rec.id]: rec } }, true); } catch (e) { toast('Guardado en el equipo; se sube cuando haya conexión.', 'warn'); }
+        ym = ymm;
+    }
+    // Pide la firma del asesor (o marca "sin firma" para el trabajo a distancia) y entrega el resultado
+    function pedirFirma({ titulo, fijo, elegir, onOk }) {
+        const st = store(), L = advList(st);
+        if (!L.length) return toast('Agrega un asesor para firmar la constancia.', 'warn');
+        const m = openModal(`<h3 class="modal-title">✍️ Constancia de preparación</h3><p class="mute">${esc(titulo)}</p>
+            ${elegir ? `<label class="pv-lbl">Asesor que firma</label><select class="input" id="pv-fa">${L.map(a => `<option value="${esc(a.k)}" ${a.k === advK ? 'selected' : ''}>${esc(a.nombre)}</option>`).join('')}</select>` : `<p><b>${esc(fijo.nombre)}</b></p>`}
+            <label class="pv-lbl">Firma del asesor <small class="mute">(con el dedo)</small></label><canvas id="pv-sig" class="pv-sig" width="480" height="170"></canvas>
+            <div class="row between" style="margin-top:6px"><button class="btn btn-ghost sm" id="pv-clr">Borrar firma</button><span class="mute" style="font-size:12px">Queda la fecha y la hora de hoy</span></div>
+            <label class="pv-ck" style="margin-top:10px"><input type="checkbox" id="pv-nosig"> Sin firma (trabajo a distancia): queda registrado como no firmado</label>
+            <label class="pv-lbl">Notas (opcional)</label><textarea class="input" id="pv-fobs" rows="2" placeholder="Compromisos del asesor, observaciones…"></textarea>
+            <div class="row end wrap" style="gap:8px;margin-top:12px"><button class="btn btn-ghost" data-no>Cancelar</button><button class="btn btn-primary" data-ok>📄 Generar reporte</button></div>`);
+        const sig = sigPad(m);
+        $('[data-no]', m).onclick = () => closeModal(m);
+        $('[data-ok]', m).onclick = async () => {
+            const firma = sig.data(), sin = $('#pv-nosig', m).checked;
+            if (!firma && !sin) return toast('Pide la firma del asesor o marca "Sin firma".', 'warn');
+            const a = elegir ? L.find(x => x.k === $('#pv-fa', m).value) : fijo;
+            const obs = $('#pv-fobs', m).value.trim(); closeModal(m);
+            await onOk({ a, firma, obs });
+        };
+    }
+    function reportePanel(g, c) {
+        const G = GRUPOS.find(x => x.id === g);
+        pedirFirma({ titulo: `Reporte de avance · ${G.nombre}`, fijo: c.a, onOk: async ({ a, firma, obs }) => {
+            const A = A_of(a), ts = TEMAS.filter(T => T.g === g), ref = [];
+            const rows = ts.map(T => { const d = A.t[T.id] || {}, r = topicStat(T, d); T.items.forEach(i => { const v = d.it && d.it[i.id]; if (typeof v === 'number' && v < 1) ref.push({ t: T.titulo, q: i.txt, a: i.ans || '', v }); }); return { n: T.n, t: T.titulo, s: r.s, nota: r.nota, f: d.f || '', ev: !!d.ev }; });
+            const base = rows.filter(r => r.s !== 'na'), notas = rows.filter(r => r.nota != null).map(r => r.nota), nota = notas.length ? Math.round(notas.reduce((x, y) => x + y, 0) / notas.length) : null;
+            const rec = mkRec(a, { tipo: 'rep', nota, temas: [], firma, sinFirma: !firma, obs, rep: { g, lbl: REP_LBL[g], nombre: G.nombre, rows, listos: base.filter(r => r.s === 'ok').length, base: base.length, nota, ev: rows.filter(r => r.ev).length, ref: ref.slice(0, 10) } });
+            await guardarRec(rec); toast('Reporte guardado en el registro ✔', 'ok'); mostrarReporte(rec);
+        } });
+    }
+    function visitaRec(a, firma, obs, sin) {
+        const P = ST.pdv, c = P.c || {}, vals = PDV.flatMap(g => g.items.map(i => c[i[0]]));
+        return mkRec(a, { tipo: 'visita', via: 'Visita al PDV', nota: pdvPct(P), temas: [], firma, sinFirma: sin || !firma, obs,
+            chk: { pct: pdvPct(P), si: vals.filter(v => v === 1).length, reg: vals.filter(v => v === 0.5).length, no: vals.filter(v => v === 0).length, na: vals.filter(v => v === -1).length, sin: vals.filter(v => typeof v !== 'number').length, vobs: P.obs || '', groups: PDV.map(g => ({ g: g.g, items: g.items.map(([id, txt]) => [txt, typeof c[id] === 'number' ? c[id] : null]) })) } });
+    }
+    function reporteVisita() {
+        pedirFirma({ titulo: 'Reporte del checklist de la visita', elegir: true, onOk: async ({ a, firma, obs }) => {
+            const rec = visitaRec(a, firma, obs, false); await guardarRec(rec); ST.pdv.arch = true; ST.pdv.lastRep = rec.id; saveSoon();
+            toast('Reporte guardado en el registro ✔', 'ok'); mostrarReporte(rec); paint();
+        } });
+    }
+    async function nuevaVisita(silencio) {
+        const P = ST.pdv, hay = PDV_IDS.some(i => typeof (P.c || {})[i] === 'number');
+        if (!silencio && !(await confirmBox(hay && !P.arch ? 'Se guarda en el registro el checklist actual (sin firma) y se empieza uno nuevo para hoy.' : 'Se empieza un checklist nuevo para la visita de hoy.', 'Sí, nueva visita'))) return;
+        if (hay && !P.arch) await guardarRec(visitaRec(null, '', '', true));
+        ST.pdv = { c: {}, obs: '' }; saveSoon(); paint();
+    }
+    function mostrarReporte(rec) {
+        const nom = rec.tipo === 'visita' ? 'Checklist de visita' : 'Reporte de avance · ' + ((rec.rep && rec.rep.nombre) || '');
+        const m = openModal(`<h3 class="modal-title">📄 ${esc(nom)}</h3><p class="mute">${esc(rec.tipo === 'visita' ? rec.tienda : rec.adv)} · ${esc(fechaLarga(rec.f))}${rec.sinFirma ? ' · sin firma' : ' · firmado'}</p>${actionBarHTML()}`, { wide: true });
+        ReportActions.bind(m, {
+            title: nom + ' · Central de Operaciones', noStore: true, validate: () => null,
+            filename: () => `${rec.tipo === 'visita' ? 'Checklist_visita_' + slug(rec.tienda) : 'Avance_' + ((rec.rep && rec.rep.lbl) || '') + '_' + slug(rec.adv)}_${rec.f}.png`,
+            build: stage => buildReporteCanvas(stage, rec)
+        });
     }
 
     // ---- Constancia en imagen -----------------------------------------------------------------
@@ -468,9 +544,12 @@ const Prep = (() => {
         }
         if (a === 'pc') {
             const P = ST.pdv; P.c = P.c || {}; const i = b.dataset.i, v = +b.dataset.v;
-            if (P.c[i] === v) delete P.c[i]; else P.c[i] = v; P.f = todayStr(); P.por = me().nombre; saveSoon(); return paint();
+            if (P.c[i] === v) delete P.c[i]; else P.c[i] = v; P.f = todayStr(); P.por = me().nombre; P.arch = false; saveSoon(); return paint();
         }
-        if (a === 'constS') { const s = (LOG.sessions || {})[b.dataset.id]; if (!s) return; const a2 = advList(st).find(x => x.k === s.k) || { k: s.k, nombre: s.adv, cedula: s.cedula }; return constancia(a2, [s], `${s.tipo === 'simulacro' ? 'Simulacro' : 'Sesión'} del ${fechaLarga(s.f)}`); }
+        if (a === 'repv') return reporteVisita();
+        if (a === 'nueva') return nuevaVisita();
+        if (a === 'rep') { const c0 = cur(); return c0 && reportePanel(b.dataset.g, c0); }
+        if (a === 'constS') { const s = (LOG.sessions || {})[b.dataset.id]; if (!s) return; if (s.tipo === 'rep' || s.tipo === 'visita') return mostrarReporte(s); const a2 = advList(st).find(x => x.k === s.k) || { k: s.k, nombre: s.adv, cedula: s.cedula }; return constancia(a2, [s], `${s.tipo === 'simulacro' ? 'Simulacro' : 'Sesión'} del ${fechaLarga(s.f)}`); }
         const c = cur(); if (!c) return; const { a: ad, A } = c;
         if (a === 'topic') { openTopic(b.dataset.id, A); paint(); return window.scrollTo(0, 0); }
         if (a === 'goto') { tab = TEMA[b.dataset.id].g; openTopic(b.dataset.id, A); paint(); return window.scrollTo(0, 0); }
@@ -494,7 +573,7 @@ const Prep = (() => {
         const t = e.target;
         if (t.id === 'pv-q') { q = t.value; const pos = t.selectionStart; paint(); const n = $('#pv-q', view); if (n) { n.focus(); n.setSelectionRange(pos, pos); } return; }
         if (!ST) return;
-        if (t.id === 'pv-pobs') { ST.pdv.obs = t.value; ST.pdv.f = todayStr(); ST.pdv.por = me().nombre; saveSoon(); return; }
+        if (t.id === 'pv-pobs') { ST.pdv.obs = t.value; ST.pdv.f = todayStr(); ST.pdv.por = me().nombre; ST.pdv.arch = false; saveSoon(); return; }
         if (t.classList.contains('pv-obs')) { const c = cur(); if (!c) return; const d = touch(c.A, t.dataset.id); d.obs = t.value; saveSoon(); }
     }
     async function onChange(e) {
@@ -526,7 +605,7 @@ function buildConstanciaCanvas(stage, d) {
     const { st, a, A, S, sesiones, autor } = d, dash = '—';
     const el = document.createElement('div'); el.className = 'rp rp-m3 rp-cons';
     const T = Prep.TEMAS, tt = A.t || {};
-    const filas = sesiones.map(s => `<tr><td class="l"><b>${esc(fechaCorta2(s.f))}</b><br><small>${esc(s.h || '')}</small></td><td class="l">${esc(s.via || '')}<br><small>por ${esc(s.por || '')}</small></td><td class="l">${s.tipo === 'simulacro' ? 'Simulacro de preguntas al azar' : esc((s.temas || []).map(t => `${String(t.n).padStart(2, '0')} ${t.t}`).join(' · '))}</td><td class="c-tot">${s.nota == null ? dash : s.nota}</td><td>${s.firma ? `<img src="${s.firma}" style="height:46px">` : dash}</td></tr>`).join('');
+    const filas = sesiones.map(s => `<tr><td class="l"><b>${esc(fechaCorta2(s.f))}</b><br><small>${esc(s.h || '')}</small></td><td class="l">${esc(s.via || '')}<br><small>por ${esc(s.por || '')}</small></td><td class="l">${s.tipo === 'simulacro' ? 'Simulacro de preguntas al azar' : s.tipo === 'rep' ? 'Reporte de avance · ' + esc((s.rep || {}).nombre || '') : s.tipo === 'visita' ? 'Checklist de la visita · cumple ' + s.nota + '%' : esc((s.temas || []).map(t => `${String(t.n).padStart(2, '0')} ${t.t}`).join(' · '))}</td><td class="c-tot">${s.nota == null ? dash : s.nota}</td><td>${s.firma ? `<img src="${s.firma}" style="height:46px">` : dash}</td></tr>`).join('');
     const estado = T.map(t => { const r = Prep.topicStat(t, tt[t.id]), x = tt[t.id] || {}; return `<tr><td class="l">${String(t.n).padStart(2, '0')} · ${esc(t.titulo)}</td><td class="${r.s === 'ok' ? 'g' : r.s === 'na' ? '' : r.s === 'trab' ? 'a' : 'r'}">${r.s === 'ok' ? 'Listo' : r.s === 'trab' ? 'En trabajo' : r.s === 'na' ? 'No aplica' : 'Por revisar'}</td><td>${r.nota == null ? dash : r.nota}</td><td>${x.f ? esc(fechaCorta2(x.f)) : dash}</td><td>${x.ev ? '📎 Sí' : dash}</td></tr>`; }).join('');
     el.innerHTML = `
     <div class="rp-bar"></div>
@@ -546,6 +625,40 @@ function buildConstanciaCanvas(stage, d) {
     <table class="rp-tbl"><thead><tr><th class="l">TEMA</th><th>ESTADO</th><th>NOTA</th><th>ÚLTIMO TRABAJO</th><th>TAREA</th></tr></thead><tbody>${estado}</tbody></table>
     <footer class="rp-foot"><span>Registro generado el ${esc(fechaLarga(todayStr()))} por <b>${esc(autor.nombre)}</b> · ${esc(ROLES[autor.rol].label)}. Cada sesión conserva su fecha, hora, responsable, notas y la firma del asesor cuando la dio.</span><b>Infinix · Central de Operaciones</b></footer>
     <div class="rp-bar"></div>`;
+    stage.appendChild(el); return el;
+}
+// Imagen del reporte con firma y fecha del asesor: avance por panel de conocimiento o checklist de la visita
+function buildReporteCanvas(stage, s) {
+    const dash = '—', el = document.createElement('div'); el.className = 'rp rp-m3 rp-cons';
+    const kp = (t, v, f, col) => `<div class="dcard"><div class="dcard-t">${t}</div><div class="center big-num" ${col ? `style="color:${col}"` : ''}>${v}</div><div class="dfoot">${f}</div></div>`;
+    const cc = s.cedula ? 'CC ' + esc(s.cedula) + ' · ' : '';
+    const firma = `<div class="rp-sec">CONSTANCIA DE PREPARACIÓN · FIRMA DEL ASESOR</div>
+        <div style="display:flex;gap:18px;align-items:flex-end;padding:10px 8px 6px;flex-wrap:wrap">
+            <div style="flex:1.3;min-width:220px;text-align:center">${s.firma ? `<img src="${s.firma}" style="height:78px;max-width:100%">` : '<div style="height:78px;display:flex;align-items:center;justify-content:center;color:#94A3B8;font-style:italic">Sin firma (trabajo a distancia)</div>'}
+                <div style="border-top:2px solid #0F172A;margin-top:4px;padding-top:4px"><b>${esc(s.adv)}</b><br><small>${cc}Asesor · ${esc(s.tienda || '')}</small></div></div>
+            <div style="flex:1;min-width:170px"><small style="color:#64748B;font-weight:800">FECHA Y HORA</small><br><b style="font-size:17px">${esc(fechaLarga(s.f))}</b><br><b>${esc(s.h || '')}</b></div>
+            <div style="flex:1;min-width:170px"><small style="color:#64748B;font-weight:800">FORMADOR RESPONSABLE</small><br><b>${esc(s.por || '')}</b><br><small>Formación · Infinix</small></div></div>`;
+    const pie = `<footer class="rp-foot"><span>Constancia generada el ${esc(fechaLarga(s.f))} a las ${esc(s.h || '')} por <b>${esc(s.por || '')}</b>. ${s.sinFirma ? 'Trabajo a distancia: sin firma del asesor.' : 'Firmada por el asesor en el momento de la preparación.'}</span><b>Infinix · Central de Operaciones</b></footer>`;
+    const obs = t => t ? `<div class="rp-sec">OBSERVACIONES</div><p style="margin:6px 10px 10px;font-size:14px;line-height:1.4">${esc(t)}</p>` : '';
+    if (s.tipo === 'visita') {
+        const C = s.chk || {}, col = { 1: ['g', '✓ Sí'], 0.5: ['a', '½ Regular'], 0: ['r', '✗ No'], '-1': ['', '➖ No aplica'] };
+        el.innerHTML = `<div class="rp-bar"></div>
+        <header class="rp-head"><img class="rp-logo" src="${LOGO_INFINIX}" alt="Infinix"><div class="rp-head-mid"><div class="rp-kicker">CHECKLIST DE VISITA · PUNTO DE VENTA</div><div class="rp-title">${esc((s.tienda || '').toUpperCase())}</div>
+            <div class="rp-sub">${esc(fechaLarga(s.f))} · ${esc(s.h || '')} · Formador: ${esc(s.por || '')}</div></div><div class="rp-chain z-stamp"><b>${C.pct == null ? dash : C.pct + '%'}</b><span>CUMPLE</span></div></header>
+        <section class="rp-dash four">${kp('CUMPLIMIENTO', (C.pct == null ? dash : C.pct + '%'), 'Del checklist', '#047857')}${kp('EN ORDEN', C.si || 0, 'Puntos con Sí', '#047857')}${kp('POR MEJORAR', C.reg || 0, 'Puntos en Regular', '#B45309')}${kp('A CORREGIR', C.no || 0, 'Puntos con No', '#DC2626')}</section>
+        ${(C.groups || []).map(g => `<div class="rp-sec">${esc(g.g.toUpperCase())}</div><table class="rp-tbl"><tbody>${g.items.map(([t, v]) => { const x = v == null ? ['', dash + ' Sin revisar'] : col[String(v)]; return `<tr><td class="l">${esc(t)}</td><td class="${x[0]}" style="width:130px"><b>${x[1]}</b></td></tr>`; }).join('')}</tbody></table>`).join('')}
+        ${obs([C.vobs, s.obs].filter(Boolean).join(' · '))}${firma}${pie}<div class="rp-bar"></div>`;
+    } else {
+        const R = s.rep || { rows: [], ref: [] }, nm = { ok: ['g', 'Listo'], trab: ['a', 'En trabajo'], sin: ['r', 'Por revisar'], na: ['', 'No aplica'] };
+        el.innerHTML = `<div class="rp-bar"></div>
+        <header class="rp-head"><img class="rp-logo" src="${LOGO_INFINIX}" alt="Infinix"><div class="rp-head-mid"><div class="rp-kicker">REPORTE DE AVANCE · ${esc((R.nombre || '').toUpperCase())}</div><div class="rp-title">${esc((s.adv || '').toUpperCase())}</div>
+            <div class="rp-sub">${cc}${esc(s.tienda || '')} · ${esc(fechaLarga(s.f))}</div></div><div class="rp-chain z-stamp"><b>${R.nota == null ? dash : R.nota}</b><span>NOTA</span></div></header>
+        <section class="rp-dash four">${kp('TEMAS LISTOS', `${R.listos}/${R.base}`, 'Nota de 80 o más', '#047857')}${kp('NOTA DEL PANEL', R.nota == null ? dash : R.nota, 'Sí 100 · Regular 50 · No 0')}${kp('REVISADOS', R.rows.filter(r => r.nota != null).length, 'Con preguntas hechas')}${kp('CON EVIDENCIA 📎', R.ev, 'Tareas entregadas')}</section>
+        <div class="rp-sec">AVANCE POR TEMA</div>
+        <table class="rp-tbl"><thead><tr><th class="l">TEMA</th><th>ESTADO</th><th>NOTA</th><th>ÚLTIMO TRABAJO</th><th>TAREA</th></tr></thead><tbody>${R.rows.map(r => `<tr><td class="l">${String(r.n).padStart(2, '0')} · ${esc(r.t)}</td><td class="${nm[r.s][0]}"><b>${nm[r.s][1]}</b></td><td>${r.nota == null ? dash : r.nota}</td><td>${r.f ? esc(fechaCorta2(r.f)) : dash}</td><td>${r.ev ? '📎 Sí' : dash}</td></tr>`).join('')}</tbody></table>
+        ${R.ref && R.ref.length ? `<div class="rp-sec">POR REFORZAR</div><table class="rp-tbl"><tbody>${R.ref.map(x => `<tr><td class="l"><b>${esc(x.t)}</b><br>${esc(x.q)}</td><td class="${x.v === 0 ? 'r' : 'a'}" style="width:90px"><b>${x.v === 0 ? '✗ No' : '½ Regular'}</b></td></tr>`).join('')}</tbody></table>` : ''}
+        ${obs(s.obs)}${firma}${pie}<div class="rp-bar"></div>`;
+    }
     stage.appendChild(el); return el;
 }
 const fechaCorta2 = s => { if (!s) return ''; const d = parseD(s); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`; };
