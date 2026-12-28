@@ -13,9 +13,9 @@
 const Prep = (() => {
     const OK_MIN = 80;                                                   // nota mínima para dar un tema por listo
     const GRUPOS = [
-        { id: 'portafolio', nombre: 'Portafolio Infinix', icon: '📱', desc: 'Ficha y argumento de cada equipo' },
-        { id: 'duelos', nombre: 'Duelos contra el rival', icon: '⚔️', desc: 'Qué responder cuando prefieren otra marca' },
-        { id: 'ejecucion', nombre: 'Ejecución en el PDV', icon: '🏬', desc: 'Mesa, venta en 5 pasos, competencia y evaluación' },
+        { id: 'portafolio', nombre: 'Conocimiento de marca', icon: '📱', desc: 'Ficha y argumento de cada equipo' },
+        { id: 'duelos', nombre: 'Conocimiento de la competencia', icon: '⚔️', desc: 'Qué responder cuando prefieren otra marca' },
+        { id: 'ejecucion', nombre: 'Venta y ejecución', icon: '🤝', desc: 'Mesa, venta en 5 pasos, mapeo y evaluación' },
         { id: 'mercado', nombre: 'Mercado y tecnología', icon: '📰', desc: 'IVA, tecnologías, IA y lanzamientos' }
     ];
     const Q = (id, txt, ans) => ({ id, t: 'q', txt, ans });               // pregunta verbal: respondió bien / no
@@ -71,7 +71,7 @@ const Prep = (() => {
         {
             id: 't17', n: 17, g: 'ejecucion', tipo: 'Ejecución', titulo: 'Tu mesa lista para la visita', sub: 'Samples, exhibición y presentación',
             puntos: ['Samples encendidos, cargados y limpios; sin cuentas ni claves personales', 'Precio correcto en cada equipo; material vigente, sin promos vencidas', 'Orden por gama, sin equipos ajenos', 'Uniforme e identificación; conoce su meta y su avance'],
-            items: [C('c1', 'Samples encendidos, cargados y limpios'), C('c2', 'Samples sin cuentas ni claves personales'), C('c3', 'Precio correcto en cada equipo'), C('c4', 'Material vigente, sin promos vencidas'), C('c5', 'Orden por gama, sin equipos ajenos'), C('c6', 'Uniforme e identificación'), Q('q1', '¿Cuál es su meta y cuánto lleva de avance?', 'Debe saber su meta y su avance del mes')],
+            items: [Q('q1', '¿Qué revisa en su mesa antes de la visita?', 'Samples encendidos, cargados y limpios, sin cuentas ni claves personales · precio correcto en cada equipo · material vigente sin promos vencidas · orden por gama sin equipos ajenos'), C('c1', 'Uniforme e identificación'), Q('q2', '¿Cuál es su meta y cuánto lleva de avance?', 'Debe saber su meta y su avance del mes')],
             tarea: 'Enviar 3 fotos de hoy: mesa completa, precios y samples encendidos'
         },
         {
@@ -120,8 +120,8 @@ const Prep = (() => {
     const TEMA = Object.fromEntries(TEMAS.map(t => [t.id, t]));
     // Checklist de la mesa y la competencia del PDV (e-cards 17 y 19): se marca por tienda
     const PDV = [
-        { g: 'Mesa y exhibición', items: [['m1', 'Samples encendidos, cargados y limpios'], ['m2', 'Samples sin cuentas ni claves personales'], ['m3', 'Precio correcto en cada equipo'], ['m4', 'Material vigente, sin promos vencidas'], ['m5', 'Orden por gama, sin equipos ajenos'], ['m6', 'Asesores con uniforme e identificación'], ['m7', 'Recibí las 3 fotos de hoy (mesa, precios y samples encendidos)']] },
-        { g: 'Competencia', items: [['k1', 'Formato de mapeo recibido (stand, modelos y precios, obsequios, promotor, más vendida)'], ['k2', 'Video de 60 s recibido (si la tienda lo permite)'], ['k3', 'Sé dónde está cada marca en la tienda']] }
+        { g: 'Mesa y exhibición', items: [['m1', 'Samples encendidos y cargados'], ['m10', 'Samples limpios'], ['m2', 'Samples sin cuentas ni claves personales'], ['m8', 'Fichas técnicas de todos los equipos'], ['m3', 'Marcación y precio correctos en cada equipo'], ['m4', 'Material vigente, sin promos vencidas'], ['m5', 'Orden por gama, sin equipos ajenos'], ['m6', 'Asesores con uniforme e identificación'], ['m7', 'Recibí las 3 fotos de hoy (mesa, precios y samples)']] },
+        { g: 'Competencia', items: [['k1', 'Formato de mapeo recibido (stand, modelos y precios, obsequios, promotor, más vendida)'], ['k2', 'Video de 60 s recibido (si la tienda lo permite)'], ['k3', 'Sé dónde está cada marca en la tienda'], ['k4', 'Precios de la competencia anotados']] }
     ];
     const PDV_IDS = PDV.flatMap(x => x.items.map(i => i[0]));
 
@@ -132,9 +132,9 @@ const Prep = (() => {
     function topicStat(T, d) {
         d = d || {};
         if (d.na) return { s: 'na', nota: null, ans: 0, tot: T.items.length };
-        const ans = T.items.filter(i => d.it && (d.it[i.id] === 0 || d.it[i.id] === 1));
+        const ans = T.items.filter(i => d.it && typeof d.it[i.id] === 'number' && d.it[i.id] >= 0);
         if (!ans.length) return { s: d.ev ? 'trab' : 'sin', nota: null, ans: 0, tot: T.items.length };
-        const ok = ans.filter(i => d.it[i.id] === 1).length, nota = Math.round(100 * ok / ans.length);
+        const ok = ans.reduce((x, i) => x + d.it[i.id], 0), nota = Math.round(100 * ok / ans.length);   // Sí = 1 · Regular = 0,5 · No = 0
         return { s: ans.length === T.items.length && nota >= OK_MIN ? 'ok' : 'trab', nota, ans: ans.length, tot: T.items.length };
     }
     function advStat(A) {
@@ -143,7 +143,7 @@ const Prep = (() => {
         const base = TEMAS.length - c.na;
         return { ...c, base, prep: base ? Math.round(100 * c.ok / base) : 100, nota: notas.length ? Math.round(notas.reduce((x, y) => x + y, 0) / notas.length) : null, pend, ev: TEMAS.filter(T => t[T.id] && t[T.id].ev).length };
     }
-    const pdvPct = P => { const c = (P && P.c) || {}, v = PDV_IDS.filter(i => c[i] === 1).length, na = PDV_IDS.filter(i => c[i] === -1).length; return PDV_IDS.length - na ? Math.round(100 * v / (PDV_IDS.length - na)) : 100; };
+    const pdvPct = P => { const c = (P && P.c) || {}; let sum = 0, n = 0; PDV_IDS.forEach(i => { const v = c[i]; if (v === -1) return; n++; if (typeof v === 'number' && v > 0) sum += v; }); return n ? Math.round(100 * sum / n) : 100; };
     const tone = p => p == null ? '' : p >= 80 ? 'g' : p >= 50 ? 'a' : 'r';
     const hhmm = () => { const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
     const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return dstr(d); };
@@ -151,7 +151,7 @@ const Prep = (() => {
     const STAT_LBL = { ok: '✅ Listo', trab: '🟡 En trabajo', sin: '⚪ Por revisar', na: '➖ No revisar' };
 
     // ---- Estado de la pantalla -------------------------------------------------
-    let scr = 'home', storeId = '', tab = 'adv', advK = '', openT = '', filtro = 'todos', q = '', ym = '';
+    let scr = 'home', storeId = '', tab = 'pdv', advK = '', topicId = '', qi = 0, pdvSub = 0, filtro = 'todos', q = '', ym = '';
     let ST = null, IDX = { stores: {} }, CFG = {}, LOG = null, view = null, saveT = null, busyLoad = false;
     const me = () => State.session;
     const store = () => storeById(storeId);
@@ -202,7 +202,7 @@ const Prep = (() => {
     }
 
     // ---- Pantalla principal -------------------------------------------------------
-    const ring = (p, big) => `<div class="pv-ring ${tone(p)} ${big ? 'big' : ''}" style="--p:${p == null ? 0 : p}"><b>${p == null ? '—' : p + '%'}</b></div>`;
+    const ring = (p, big) => `<div class="pv-ring ${tone(p)} ${big === true ? 'big' : big || ''}" style="--p:${p == null ? 0 : p}"><b>${p == null ? '—' : p + '%'}</b></div>`;
     function homeHTML() {
         const stores = scopedStores(), hoy = todayStr(), rows = stores.map(s => ({ s, x: IDX.stores[s.id] || null }));
         const withData = rows.filter(r => r.x), prepAvg = withData.length ? Math.round(withData.reduce((a, r) => a + (r.x.pr || 0), 0) / withData.length) : null;
@@ -225,57 +225,101 @@ const Prep = (() => {
     }
     const fechaCorta = s => { if (!s) return ''; const d = parseD(s); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)}`; };
 
-    // ---- Tienda ---------------------------------------------------------------------
+    // ---- Pantallas de la tienda: un panel por tema, sin listas largas ------------------------
+    const PANELES = [
+        { id: 'pdv', icon: '🏬', lbl: 'Tienda' }, { id: 'portafolio', icon: '📱', lbl: 'Marca' }, { id: 'duelos', icon: '⚔️', lbl: 'Competencia' },
+        { id: 'ejecucion', icon: '🤝', lbl: 'Venta' }, { id: 'mercado', icon: '📰', lbl: 'Mercado' }, { id: 'resumen', icon: '📊', lbl: 'Resumen' }
+    ];
+    const short = n => { const w = String(n || '').trim().split(/\s+/); return w.length >= 3 ? w[0] + ' ' + w[w.length - 2] : w.join(' '); };
+    const cur = () => { const st = store(); if (!st || !ST) return null; const L = advList(st), a = L.find(x => x.k === advK) || L[0]; if (a) advK = a.k; return a ? { a, A: A_of(a) } : null; };
+    const gNota = (g, A) => { const ns = TEMAS.filter(T => T.g === g).map(T => topicStat(T, (A.t || {})[T.id]).nota).filter(n => n != null); return ns.length ? Math.round(ns.reduce((x, y) => x + y, 0) / ns.length) : null; };
+    const pdvNota = P => { const c = (P && P.c) || {}; return PDV_IDS.some(i => typeof c[i] === 'number' && c[i] >= 0) ? pdvPct(P) : null; };
+    const firstOpen = (T, A) => { const d = A.t[T.id] || {}, i = T.items.findIndex(x => !(d.it && typeof d.it[x.id] === 'number')); return i < 0 ? T.items.length : i; };
+    const openTopic = (id, A) => { topicId = id; qi = firstOpen(TEMA[id], A); };
+
     function storeHTML() {
         const st = store(); if (!st) return '<div class="card empty">Tienda no encontrada.</div>';
-        const L = advList(st), rows = L.map(a => ({ a, A: A_of(a), S: advStat(ST.advisors[a.k]) })), sum = summary(st);
-        const head = `<section class="card pv-head"><div class="row between wrap" style="gap:8px"><div class="row" style="gap:10px"><button class="btn btn-ghost sm" data-a="home">← Tiendas</button>${storeLogo(st)}<div><h2 class="h2">${esc(st.tienda)}</h2><p class="mute">${esc(st.ciudad || st.zona || '')} · ${rows.length} asesor(es)</p></div></div>${ring(sum.pr, true)}</div>
-            <div class="pv-tabs">${[['adv', '👥 Asesores'], ['pdv', '🏬 Mesa del PDV'], ['log', '📜 Registro']].map(([k, l]) => `<button class="pv-tab ${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${l}${k === 'pdv' ? ` <i class="pv-mini ${tone(sum.pdv)}">${sum.pdv}%</i>` : ''}</button>`).join('')}</div></section>`;
-        if (tab === 'pdv') return head + pdvHTML();
-        if (tab === 'log') return head + `<section class="card" id="pv-log"><p class="empty">Cargando registro…</p></section>`;
-        return head + `<section class="card"><div class="pv-advs">${rows.length ? rows.map(r => `<button class="pv-adv" data-a="adv" data-k="${esc(r.a.k)}"><div class="pv-sm"><b>${esc(r.a.nombre)}</b><small>${r.S.ok} listos · ${r.S.trab} en trabajo · ${r.S.sin} por revisar${r.S.na ? ' · ' + r.S.na + ' no revisar' : ''}${r.A.ult ? ' · último trabajo ' + esc(fechaCorta(r.A.ult)) : ' · sin trabajar'}</small>
-            ${r.S.pend.length && r.A.prox ? `<small class="${r.A.prox <= todayStr() ? 'r' : ''}">📌 Próximo trabajo: ${esc(fechaCorta(r.A.prox))}${r.A.prox <= todayStr() ? ' (toca hoy)' : ''}</small>` : ''}</div>
-            <div class="pv-nota ${tone(r.S.nota)}"><b>${r.S.nota == null ? '—' : r.S.nota}</b><small>nota</small></div>${ring(r.S.prep)}</button>`).join('') : '<p class="empty">Esta tienda no tiene asesores configurados. Agrega uno aquí abajo.</p>'}</div>
-            <div class="row" style="margin-top:10px"><button class="btn btn-ghost sm" data-a="addadv">➕ Agregar asesor a este panel</button></div></section>`;
+        const c = cur(), A = c && c.A, S = A ? advStat(A) : null, P = ST.pdv;
+        const tabs = PANELES.map(p => { const v = p.id === 'pdv' ? pdvNota(P) : p.id === 'resumen' ? (S ? S.prep : null) : (A ? gNota(p.id, A) : null);
+            return `<button class="pv-tab ${tab === p.id ? 'on' : ''}" data-a="tab" data-v="${p.id}"><span class="pv-ti">${p.icon}</span><span class="pv-tl">${p.lbl}</span><i class="pv-mini ${tone(v)}">${v == null ? '—' : v + '%'}</i></button>`; }).join('');
+        let who = '', body = '';
+        if (tab === 'pdv') body = pdvHTML();
+        else {
+            const L = advList(st);
+            who = `<div class="pv-who"><div class="pv-ach-row">${L.map(a => { const s2 = advStat(ST.advisors[a.k] || { t: {} }); return `<button class="pv-ach ${a.k === advK ? 'on' : ''}" data-a="pick" data-k="${esc(a.k)}">${esc(short(a.nombre))}<i>${s2.nota == null ? '—' : s2.nota}</i></button>`; }).join('')}<button class="pv-ach add" data-a="addadv" title="Agregar asesor">＋</button></div>
+                ${S ? `<div class="pv-who2"><span>Nota <b class="${tone(S.nota)}">${S.nota == null ? '—' : S.nota}</b> · Preparado <b>${S.prep}%</b></span><button class="btn btn-primary sm" data-a="reg">📝 Registrar sesión${A.pendLog && A.pendLog.length ? ` (${A.pendLog.length})` : ''}</button></div>` : ''}</div>`;
+            body = !c ? '<section class="card empty">Esta tienda no tiene asesores. Toca ＋ para agregar uno.</section>' : tab === 'resumen' ? resumenHTML(c, S) : panelHTML(tab, c);
+        }
+        return `<section class="card pv-head"><div class="row" style="gap:10px"><button class="btn btn-ghost sm" data-a="home">← Tiendas</button>${storeLogo(st)}<div class="pv-sm"><b style="font-size:16px">${esc(st.tienda)}</b><small>${esc(st.ciudad || st.zona || '')}</small></div></div>
+            <div class="pv-tabs">${tabs}</div>${who}</section>${body}`;
     }
+    // Checklist de la tienda: filas con Sí / Regular / No / No revisar
     function pdvHTML() {
-        const P = ST.pdv, c = P.c || {};
-        return `<section class="card"><p class="mute">Lo que revisas de la tienda (no de un asesor). Marca ✓ cumple, ✗ falta o ➖ no revisar.</p>${PDV.map(g => `<h3 class="h3" style="margin-top:12px">${esc(g.g)}</h3><div class="pv-chk">${g.items.map(([id, txt]) => `<div class="pv-row"><span>${esc(txt)}</span>${tri('pc', id, c[id])}</div>`).join('')}</div>`).join('')}
-            <label class="pv-lbl">Observaciones de la tienda</label><textarea class="input" id="pv-pobs" rows="3" placeholder="Qué falta corregir antes de la visita…">${esc(P.obs || '')}</textarea>
+        const P = ST.pdv, c = P.c || {}, G = PDV[pdvSub] || PDV[0], pc = pdvPct(P);
+        const cnt = g => g.items.filter(i => typeof c[i[0]] === 'number').length + '/' + g.items.length;
+        return `<section class="card"><div class="row between" style="gap:10px"><div class="pv-sub">${PDV.map((g, i) => `<button class="pv-chip ${pdvSub === i ? 'on' : ''}" data-a="sub" data-v="${i}">${esc(g.g)} <small>${cnt(g)}</small></button>`).join('')}</div>${ring(pdvNota(P), 'sm')}</div>
+            <p class="pv-leg">✓ Sí · ½ Regular · ✗ No · ➖ No revisar</p>
+            <div class="pv-chk">${G.items.map(([id, txt]) => `<div class="pv-row"><span>${esc(txt)}</span>${tri4(id, c[id])}</div>`).join('')}</div>
+            <textarea class="input" id="pv-pobs" rows="2" placeholder="Observaciones de la tienda: qué falta corregir antes de la visita…">${esc(P.obs || '')}</textarea>
             <p class="hint">${P.f ? 'Última revisión: ' + esc(fechaLarga(P.f)) + (P.por ? ' · ' + esc(P.por) : '') : 'Aún no se ha revisado esta tienda.'}</p></section>`;
     }
-    // Selector de tres estados: ✓ cumple · ✗ falta · ➖ no revisar
-    const tri = (act, id, v, extra = '') => `<span class="pv-tri">${[[1, '✓', 'g'], [0, '✗', 'r'], [-1, '➖', 'n']].map(([n, l, c]) => `<button class="${c} ${v === n ? 'on' : ''}" data-a="${act}" data-i="${esc(id)}" data-v="${n}" ${extra} title="${n === 1 ? 'Cumple' : n === 0 ? 'Falta' : 'No revisar'}">${l}</button>`).join('')}</span>`;
+    const tri4 = (id, v) => `<span class="pv-tri">${[[1, '✓', 'g', 'Sí'], [0.5, '½', 'a', 'Regular'], [0, '✗', 'r', 'No'], [-1, '➖', 'n', 'No revisar']].map(([n, l, k, t]) => `<button class="${k} ${v === n ? 'on' : ''}" data-a="pc" data-i="${esc(id)}" data-v="${n}" title="${t}">${l}</button>`).join('')}</span>`;
 
-    // ---- Evaluación de un asesor ---------------------------------------------------------
-    function advHTML() {
-        const st = store(), a = advList(st).find(x => x.k === advK); if (!a) return '<div class="card empty">Asesor no encontrado.</div>';
-        const A = A_of(a), S = advStat(A), hoy = todayStr();
-        const grupos = GRUPOS.map(G => {
-            const ts = TEMAS.filter(T => T.g === G.id), done = ts.filter(T => topicStat(T, A.t[T.id]).s === 'ok').length, na = ts.filter(T => topicStat(T, A.t[T.id]).s === 'na').length;
-            return `<div class="pv-g"><div class="pv-gh"><b>${G.icon} ${esc(G.nombre)}</b><small>${esc(G.desc)} · ${done}/${ts.length - na} listos</small></div>${ts.map(T => topicHTML(T, A)).join('')}</div>`;
-        }).join('');
-        return `<section class="card pv-head"><div class="row between wrap" style="gap:8px"><div class="row" style="gap:10px"><button class="btn btn-ghost sm" data-a="backstore">← ${esc(st.tienda)}</button><div><h2 class="h2">${esc(a.nombre)}</h2><p class="mute">${a.cedula ? 'CC ' + esc(a.cedula) + ' · ' : ''}${esc(st.tienda)}</p></div></div>${ring(S.prep, true)}</div>
-            <div class="pv-kpis"><div class="pv-kpi n g"><b>${S.ok}</b><span>Listos</span></div><div class="pv-kpi n a"><b>${S.trab}</b><span>En trabajo</span></div><div class="pv-kpi n"><b>${S.sin}</b><span>Por revisar</span></div><div class="pv-kpi n ${tone(S.nota)}"><b>${S.nota == null ? '—' : S.nota}</b><span>Nota promedio</span></div></div>
-            ${A.sim ? `<p class="hint">🎲 Último simulacro: <b>${A.sim.nota}</b> (${A.sim.ok}/${A.sim.tot}) el ${esc(fechaCorta(A.sim.f))}</p>` : ''}
-            <div class="row wrap" style="gap:8px;margin-top:10px"><button class="btn btn-primary" data-a="reg">📝 Registrar sesión de hoy${(A.pendLog || []).length ? ` (${A.pendLog.length} tema${A.pendLog.length === 1 ? '' : 's'})` : ''}</button><button class="btn btn-ghost" data-a="sim">🎲 Simulacro de la visita</button><button class="btn btn-ghost" data-a="constancia">📲 Constancia</button></div>
-            <div class="pv-prox"><label>📌 Próximo trabajo con este asesor</label><input type="date" class="input" id="pv-prox" value="${esc(A.prox || '')}"><small>${S.pend.length ? `Quedan ${S.pend.length} tema(s) por trabajar.` : '¡Todo listo! No hace falta volver a trabajarlo.'}</small></div></section>${grupos}`;
+    // Panel de temas: fichas para tocar (no listas que se abren y se cierran)
+    function panelHTML(g, c) {
+        const { A } = c, G = GRUPOS.find(x => x.id === g), ts = TEMAS.filter(T => T.g === g);
+        if (topicId && TEMA[topicId] && TEMA[topicId].g === g) return topicHTML(TEMA[topicId], A);
+        const ok = ts.filter(T => topicStat(T, A.t[T.id]).s === 'ok').length;
+        return `<section class="card"><div class="row between" style="gap:10px"><div class="pv-sm"><h3 class="h3" style="margin:0">${G.icon} ${esc(G.nombre)}</h3><small>${ok} de ${ts.length} listos · toca un tema y hazle las preguntas</small></div>${ring(gNota(g, A), 'sm')}</div>
+            <div class="pv-tiles">${ts.map(T => { const d = A.t[T.id] || {}, r = topicStat(T, d);
+                return `<button class="pv-tile ${r.s}" data-a="topic" data-id="${T.id}"><span class="pv-tt"><span class="pv-n">${pad2(T.n)}</span>${ring(r.nota, 'xs')}</span><b>${esc(T.titulo)}</b><small>${esc(T.sub || T.tipo)}</small><span class="pv-st ${r.s}">${STAT_LBL[r.s]}</span>${d.ev ? '<i class="pv-clip">📎</i>' : ''}</button>`; }).join('')}</div></section>`;
     }
+    // Un tema, una pregunta a la vez: pregunta → respuesta esperada → Sí / Regular / No
     function topicHTML(T, A) {
-        const d = A.t[T.id] || {}, r = topicStat(T, d), open = openT === T.id;
-        return `<div class="pv-t ${r.s} ${open ? 'open' : ''}"><button class="pv-th" data-a="topic" data-id="${T.id}"><span class="pv-n">${pad2(T.n)}</span><div class="pv-sm"><b>${esc(T.titulo)}</b><small>${esc(T.tipo)} · ${esc(T.sub || '')}</small></div>
-            <span class="pv-st ${r.s}">${STAT_LBL[r.s]}${r.nota != null ? ` · ${r.nota}` : ''}</span>${d.ev ? '<i title="Entregó la tarea">📎</i>' : ''}<em>${open ? '▲' : '▼'}</em></button>
-            ${open ? `<div class="pv-tb">
-                <div class="pv-pts"><b>Qué se explica</b><ul>${T.puntos.map(p => `<li>${esc(p)}</li>`).join('')}</ul>${T.ofreces ? `<p><b>Cómo lo ofrece:</b> ${esc(T.ofreces)}</p>` : ''}${T.demo ? `<p><b>Demuéstralo:</b> ${esc(T.demo)}</p>` : ''}</div>
-                <div class="pv-items">${T.items.map(i => `<div class="pv-it"><div class="pv-itx"><span>${i.t === 'q' ? '❓' : '☑️'} ${esc(i.txt)}</span>${i.ans ? `<small>Respuesta esperada: ${esc(i.ans)}</small>` : ''}</div>${i.t === 'q' ? triQ(T.id, i.id, d.it && d.it[i.id]) : triC(T.id, i.id, d.it && d.it[i.id])}</div>`).join('')}</div>
+        const d = A.t[T.id] || {}, r = topicStat(T, d), n = T.items.length, G = GRUPOS.find(x => x.id === T.g);
+        qi = Math.max(0, Math.min(qi, n));
+        const dots = T.items.map((it, i) => { const v = d.it && d.it[it.id]; return `<button class="pv-dot ${typeof v === 'number' ? (v === 1 ? 'g' : v === 0 ? 'r' : 'a') : ''} ${qi === i ? 'cur' : ''}" data-a="dot" data-i="${i}">${i + 1}</button>`; }).join('') + `<button class="pv-dot fin ${qi === n ? 'cur' : ''}" data-a="dot" data-i="${n}">🏁</button>`;
+        let body;
+        if (qi < n) {
+            const it = T.items[qi], v = d.it && d.it[it.id], lb = it.t === 'q' ? ['Sí', 'Regular', 'No'] : ['Cumple', 'Regular', 'No cumple'];
+            body = `<div class="pv-qc"><small class="pv-qt">${it.t === 'q' ? '❓ Pregúntale' : '☑️ Verifica'} · ${qi + 1} de ${n}</small><h3 class="pv-qq">${esc(it.txt)}</h3>
+                ${it.ans ? `<div class="pv-ans2"><b>Respuesta esperada</b><p>${esc(it.ans)}</p></div>` : ''}
+                <div class="pv-big">${[[1, '✓', lb[0], 'g'], [0.5, '◐', lb[1], 'a'], [0, '✗', lb[2], 'r']].map(([val, ic, t, k]) => `<button class="${k} ${v === val ? 'on' : ''}" data-a="it" data-i="${it.id}" data-v="${val}"><b>${ic}</b><span>${t}</span></button>`).join('')}</div>
+                <div class="row between"><button class="btn btn-ghost sm" data-a="prev" ${qi === 0 ? 'disabled' : ''}>← Anterior</button><button class="btn btn-ghost sm" data-a="skip">Saltar →</button></div></div>`;
+        } else {
+            const falla = T.items.filter(i => d.it && typeof d.it[i.id] === 'number' && d.it[i.id] < 1), faltan = n - r.ans;
+            const sig = TEMAS.filter(x => x.g === T.g), hay = sig.findIndex(x => x.id === T.id) < sig.length - 1;
+            body = `<div class="pv-res"><div class="center">${ring(r.nota, true)}</div>
+                <p class="pv-rs ${r.s}">${r.s === 'ok' ? '✅ Tema dominado' : r.s === 'na' ? '➖ No se revisa este tema' : !r.ans ? '⚪ Aún sin preguntas' : '🟡 Hay que reforzar'}</p>
+                ${faltan > 0 && r.ans && r.s !== 'na' ? `<p class="hint" style="text-align:center">Faltan ${faltan} pregunta(s) sin responder.</p>` : ''}
+                ${falla.length ? `<div class="pv-ref"><b>🔧 Por reforzar</b><ul>${falla.map(i => `<li>${esc(i.txt)}${i.ans ? `<small>${esc(i.ans)}</small>` : ''}</li>`).join('')}</ul></div>` : ''}
                 <div class="pv-flags"><label class="pv-ck"><input type="checkbox" data-a="ev" data-id="${T.id}" ${d.ev ? 'checked' : ''}> 📎 Entregó la tarea: <i>${esc(T.tarea)}</i></label>
                     <label class="pv-ck"><input type="checkbox" data-a="rl" data-id="${T.id}" ${d.rl ? 'checked' : ''}> 👁️ Confirmó "Recibido y leído"</label>
                     <label class="pv-ck"><input type="checkbox" data-a="na" data-id="${T.id}" ${d.na ? 'checked' : ''}> ➖ No revisar este tema</label></div>
                 <textarea class="input pv-obs" data-id="${T.id}" rows="2" placeholder="Observación / punto de refuerzo…">${esc(d.obs || '')}</textarea>
-                ${d.f ? `<small class="mute">Último trabajo: ${esc(fechaLarga(d.f))}${d.h ? ' · ' + esc(d.h) : ''}</small>` : ''}</div>` : ''}</div>`;
+                ${d.f ? `<small class="mute">Último trabajo: ${esc(fechaLarga(d.f))}${d.h ? ' · ' + esc(d.h) : ''}</small>` : ''}
+                <div class="row between wrap" style="gap:8px;margin-top:10px"><button class="btn btn-ghost" data-a="redo">🔁 Repetir preguntas</button><button class="btn btn-primary" data-a="${hay ? 'next' : 'back'}">${hay ? 'Siguiente tema →' : '✔ Volver a los temas'}</button></div></div>`;
+        }
+        return `<section class="card"><div class="row between" style="gap:8px"><button class="btn btn-ghost sm" data-a="back">← ${esc(G.nombre.split(' ').slice(-1)[0])}</button><button class="btn btn-ghost sm" data-a="ficha" data-id="${T.id}">ℹ️ Ficha</button></div>
+            <div class="pv-ttl"><span class="pv-n">${pad2(T.n)}</span><div class="pv-sm"><b>${esc(T.titulo)}</b><small>${esc(T.tipo)} · ${esc(T.sub || '')}</small></div>${ring(r.nota, 'sm')}</div><div class="pv-dots">${dots}</div>${body}</section>`;
     }
-    const triQ = (tid, iid, v) => `<span class="pv-tri">${[[1, '✓', 'g', 'Respondió bien'], [0, '✗', 'r', 'No supo']].map(([n, l, c, t]) => `<button class="${c} ${v === n ? 'on' : ''}" data-a="it" data-id="${tid}" data-i="${iid}" data-v="${n}" title="${t}">${l}</button>`).join('')}</span>`;
-    const triC = (tid, iid, v) => `<span class="pv-tri">${[[1, '✓', 'g', 'Cumple'], [0, '✗', 'r', 'No cumple']].map(([n, l, c, t]) => `<button class="${c} ${v === n ? 'on' : ''}" data-a="it" data-id="${tid}" data-i="${iid}" data-v="${n}" title="${t}">${l}</button>`).join('')}</span>`;
+    function verFicha(T) {
+        const m = openModal(`<h3 class="modal-title">${pad2(T.n)} · ${esc(T.titulo)}</h3><div class="pv-pts"><b>Qué se explica</b><ul>${T.puntos.map(p => `<li>${esc(p)}</li>`).join('')}</ul>${T.ofreces ? `<p><b>Cómo lo ofrece:</b> ${esc(T.ofreces)}</p>` : ''}${T.demo ? `<p><b>Demuéstralo:</b> ${esc(T.demo)}</p>` : ''}<p><b>Tarea del asesor:</b> ${esc(T.tarea)}</p></div><div class="row end" style="margin-top:12px"><button class="btn btn-primary" data-no>Cerrar</button></div>`);
+        $('[data-no]', m).onclick = () => closeModal(m);
+    }
+    // Resumen del asesor: nota, qué trabajar, próximo trabajo y registro
+    function resumenHTML(c, S) {
+        const { a, A } = c, pend = S.pend, started = pend.filter(p => p.r.nota != null).sort((x, y) => x.r.nota - y.r.nota), fresh = pend.filter(p => p.r.nota == null);
+        return `<section class="card"><div class="pv-kpis"><div class="pv-kpi">${ring(S.prep, true)}<span>Preparado</span></div><div class="pv-kpi n g"><b>${S.ok}</b><span>Listos</span></div><div class="pv-kpi n a"><b>${S.trab}</b><span>En trabajo</span></div><div class="pv-kpi n ${tone(S.nota)}"><b>${S.nota == null ? '—' : S.nota}</b><span>Nota promedio</span></div></div>
+            <h3 class="h3" style="margin-top:14px">🔧 Qué debo trabajar</h3>
+            ${started.length || fresh.length ? `<div class="pv-prl">${started.slice(0, 6).map(p => `<button class="pv-pr" data-a="goto" data-id="${p.T.id}"><span class="pv-n">${pad2(p.T.n)}</span><b>${esc(p.T.titulo)}</b><span class="pv-st trab">${p.r.nota}</span></button>`).join('')}
+                ${started.length > 6 ? `<small class="mute">+ ${started.length - 6} más en trabajo</small>` : ''}
+                ${fresh.length ? `<button class="pv-pr fresh" data-a="goto" data-id="${fresh[0].T.id}"><span class="pv-n">▶</span><b>${fresh.length} tema(s) por revisar</b><small>Empezar con ${esc(fresh[0].T.titulo)}</small></button>` : ''}</div>` : '<p class="pv-rs ok">🎉 Todo listo con este asesor</p>'}
+            <div class="pv-prox"><label>📌 Próximo trabajo con ${esc(short(a.nombre))}</label><input type="date" class="input" id="pv-prox" value="${esc(A.prox || '')}"><small>${S.pend.length ? `Quedan ${S.pend.length} tema(s).` : 'No hace falta volver a trabajarlo.'}</small></div>
+            <div class="row wrap" style="gap:8px;margin-top:10px"><button class="btn btn-ghost" data-a="sim">🎲 Simulacro de la visita</button><button class="btn btn-ghost" data-a="constancia">📲 Constancia</button></div>
+            ${A.sim ? `<p class="hint">🎲 Último simulacro: <b>${A.sim.nota}</b> (${A.sim.ok}/${A.sim.tot}) el ${esc(fechaCorta(A.sim.f))}</p>` : ''}</section>
+            <section class="card" id="pv-log"><p class="empty">Cargando registro…</p></section>`;
+    }
 
     // Marcar algo en un tema: queda en el estado y en la lista de "trabajado hoy" para el próximo registro
     function touch(A, tid, work = true) {
@@ -393,11 +437,15 @@ const Prep = (() => {
     function paint() {
         if (!view) return;
         const keepY = window.scrollY;
-        view.innerHTML = scr === 'home' ? homeHTML() : scr === 'adv' ? advHTML() : storeHTML();
-        if (scr === 'store' && tab === 'log') { const box = $('#pv-log', view); loadLog(ym).then(() => { if ($('#pv-log', view)) $('#pv-log', view).innerHTML = logHTML(); }); }
-        if (scr !== 'home' || true) window.scrollTo(0, keepY);
+        view.innerHTML = scr === 'home' ? homeHTML() : storeHTML();
+        if (scr === 'store' && tab === 'resumen') loadLog(ym).then(() => { const b = $('#pv-log', view); if (b) b.innerHTML = logHTML(); });
+        window.scrollTo(0, keepY);
     }
-    async function openStore(id) { storeId = id; scr = 'store'; tab = 'adv'; ym = todayStr().slice(0, 7); view.innerHTML = '<div class="card empty">Cargando tienda…</div>'; await loadStore(id); paint(); window.scrollTo(0, 0); }
+    async function openStore(id) {
+        storeId = id; scr = 'store'; tab = 'pdv'; topicId = ''; pdvSub = 0; ym = todayStr().slice(0, 7);
+        try { localStorage.setItem('prep_last', id); } catch (e) { }
+        view.innerHTML = '<div class="card empty">Cargando tienda…</div>'; await loadStore(id); paint(); window.scrollTo(0, 0);
+    }
 
     // ---- Eventos -------------------------------------------------------------------------------
     async function onClick(e) {
@@ -405,52 +453,69 @@ const Prep = (() => {
         const a = b.dataset.a, st = store();
         if (a === 'filtro') { filtro = b.dataset.v; return paint(); }
         if (a === 'store') return openStore(b.dataset.sid);
-        if (a === 'home') { await saveNow(); scr = 'home'; await loadHome(); return paint(); }
-        if (a === 'tab') { tab = b.dataset.v; return paint(); }
-        if (a === 'backstore') { await saveNow(); scr = 'store'; openT = ''; return paint(); }
-        if (a === 'adv') { if (b.dataset.sid && b.dataset.sid !== storeId) { await openStore(b.dataset.sid); } advK = b.dataset.k; scr = 'adv'; openT = ''; paint(); window.scrollTo(0, 0); return; }
+        if (a === 'home') { await saveNow(); scr = 'home'; topicId = ''; await loadHome(); return paint(); }
+        if (a === 'adv') { await openStore(b.dataset.sid); advK = b.dataset.k; tab = 'resumen'; return paint(); }
+        if (a === 'tab') { tab = b.dataset.v; topicId = ''; paint(); return window.scrollTo(0, 0); }
+        if (a === 'sub') { pdvSub = +b.dataset.v; return paint(); }
         if (a === 'ym') { ym = b.dataset.v; return paint(); }
         if (!st || !ST) return;
+        if (a === 'pick') { advK = b.dataset.k; topicId = ''; return paint(); }
         if (a === 'addadv') {
             const m = openModal(`<h3 class="modal-title">➕ Agregar asesor</h3><p class="mute">Solo para este panel (no cambia la malla ni los asesores de la tienda).</p><label class="pv-lbl">Nombre completo</label><input class="input" id="pv-an"><label class="pv-lbl">Cédula (opcional)</label><input class="input" id="pv-ac" inputmode="numeric"><div class="row end" style="margin-top:12px"><button class="btn btn-ghost" data-no>Cancelar</button><button class="btn btn-primary" data-ok>Agregar</button></div>`);
             $('[data-no]', m).onclick = () => closeModal(m);
-            $('[data-ok]', m).onclick = () => { const n = $('#pv-an', m).value.trim(), c = $('#pv-ac', m).value.trim(); if (!n) return toast('Escribe el nombre.', 'warn'); const k = advKey({ nombre: n, cedula: c }); ST.advisors[k] = { nombre: n, cedula: c, t: {}, extra: true }; saveSoon(); closeModal(m); paint(); };
+            $('[data-ok]', m).onclick = () => { const n = $('#pv-an', m).value.trim(), c = $('#pv-ac', m).value.trim(); if (!n) return toast('Escribe el nombre.', 'warn'); const k = advKey({ nombre: n, cedula: c }); ST.advisors[k] = { nombre: n, cedula: c, t: {}, extra: true }; advK = k; saveSoon(); closeModal(m); paint(); };
             return;
         }
-        const A = scr === 'adv' ? A_of(advList(st).find(x => x.k === advK) || { k: advK, nombre: '', cedula: '' }) : null, ad = scr === 'adv' ? advList(st).find(x => x.k === advK) : null;
-        if (a === 'topic') { openT = openT === b.dataset.id ? '' : b.dataset.id; return paint(); }
-        if (a === 'it' && A) {
-            const d = touch(A, b.dataset.id), i = b.dataset.i, v = +b.dataset.v;
-            if (d.it[i] === v) delete d.it[i]; else d.it[i] = v;
-            d.nota = topicStat(TEMA[b.dataset.id], d).nota; reprogram(A); saveSoon(); return paint();
+        if (a === 'pc') {
+            const P = ST.pdv; P.c = P.c || {}; const i = b.dataset.i, v = +b.dataset.v;
+            if (P.c[i] === v) delete P.c[i]; else P.c[i] = v; P.f = todayStr(); P.por = me().nombre; saveSoon(); return paint();
         }
-        if ((a === 'ev' || a === 'rl' || a === 'na') && A) { const d = touch(A, b.dataset.id, a !== 'na'); d[a] = b.checked; reprogram(A); saveSoon(); return paint(); }
-        if (a === 'pc') { const P = ST.pdv; P.c = P.c || {}; const i = b.dataset.i, v = +b.dataset.v; if (P.c[i] === v) delete P.c[i]; else P.c[i] = v; P.f = todayStr(); P.por = me().nombre; saveSoon(); return paint(); }
-        if (a === 'reg' && ad) return registrar(A, ad);
-        if (a === 'sim' && ad) return simulacro(A, ad);
-        if (a === 'constancia' && ad) return constanciaMes(ad);
         if (a === 'constS') { const s = (LOG.sessions || {})[b.dataset.id]; if (!s) return; const a2 = advList(st).find(x => x.k === s.k) || { k: s.k, nombre: s.adv, cedula: s.cedula }; return constancia(a2, [s], `${s.tipo === 'simulacro' ? 'Simulacro' : 'Sesión'} del ${fechaLarga(s.f)}`); }
+        const c = cur(); if (!c) return; const { a: ad, A } = c;
+        if (a === 'topic') { openTopic(b.dataset.id, A); paint(); return window.scrollTo(0, 0); }
+        if (a === 'goto') { tab = TEMA[b.dataset.id].g; openTopic(b.dataset.id, A); paint(); return window.scrollTo(0, 0); }
+        if (a === 'back') { topicId = ''; paint(); return window.scrollTo(0, 0); }
+        if (a === 'dot') { qi = +b.dataset.i; return paint(); }
+        if (a === 'prev') { qi--; return paint(); }
+        if (a === 'skip') { qi++; return paint(); }
+        if (a === 'ficha') return verFicha(TEMA[b.dataset.id]);
+        if (a === 'it') {
+            const T = TEMA[topicId]; if (!T) return;
+            const d = touch(A, topicId); d.it[b.dataset.i] = +b.dataset.v; d.nota = topicStat(T, d).nota; reprogram(A); saveSoon();
+            qi = Math.min(qi + 1, T.items.length); return paint();
+        }
+        if (a === 'redo') { const d = touch(A, topicId); d.it = {}; d.nota = null; reprogram(A); saveSoon(); qi = 0; return paint(); }
+        if (a === 'next') { const L = TEMAS.filter(x => x.g === TEMA[topicId].g), i = L.findIndex(x => x.id === topicId); if (L[i + 1]) openTopic(L[i + 1].id, A); else topicId = ''; paint(); return window.scrollTo(0, 0); }
+        if (a === 'reg') return registrar(A, ad);
+        if (a === 'sim') return simulacro(A, ad);
+        if (a === 'constancia') return constanciaMes(ad);
     }
     function onInput(e) {
         const t = e.target;
         if (t.id === 'pv-q') { q = t.value; const pos = t.selectionStart; paint(); const n = $('#pv-q', view); if (n) { n.focus(); n.setSelectionRange(pos, pos); } return; }
         if (!ST) return;
         if (t.id === 'pv-pobs') { ST.pdv.obs = t.value; ST.pdv.f = todayStr(); ST.pdv.por = me().nombre; saveSoon(); return; }
-        if (t.classList.contains('pv-obs')) { const st = store(), a = advList(st).find(x => x.k === advK); if (!a) return; const A = A_of(a), d = touch(A, t.dataset.id); d.obs = t.value; saveSoon(); return; }
+        if (t.classList.contains('pv-obs')) { const c = cur(); if (!c) return; const d = touch(c.A, t.dataset.id); d.obs = t.value; saveSoon(); }
     }
     async function onChange(e) {
         const t = e.target;
         if (t.id === 'pv-fecha') { CFG.fecha = t.value; try { await Data.set(COL.config, 'prep_cfg', { fecha: t.value, updatedAt: Date.now(), updatedBy: me().nombre }, true); } catch (er) { } return paint(); }
-        if (t.id === 'pv-prox') { const st = store(), a = advList(st).find(x => x.k === advK); if (a) { A_of(a).prox = t.value; saveSoon(); } return; }
-        if (t.dataset && ['ev', 'rl', 'na'].includes(t.dataset.a)) { const st = store(), a = advList(st).find(x => x.k === advK); if (!a) return; const A = A_of(a), d = touch(A, t.dataset.id, t.dataset.a !== 'na'); d[t.dataset.a] = t.checked; reprogram(A); saveSoon(); paint(); }
+        if (t.id === 'pv-prox') { const c = cur(); if (c) { c.A.prox = t.value; saveSoon(); } return; }
+        if (t.dataset && ['ev', 'rl', 'na'].includes(t.dataset.a)) { const c = cur(); if (!c) return; const d = touch(c.A, t.dataset.id, t.dataset.a !== 'na'); d[t.dataset.a] = t.checked; reprogram(c.A); saveSoon(); paint(); }
     }
 
     async function render(v) {
         if (!canPrep()) { v.innerHTML = '<div class="card empty">No tienes acceso a este panel.</div>'; return; }
-        view = v; scr = 'home'; storeId = ''; ST = null; openT = ''; v.innerHTML = '<div class="card empty">Cargando preparación de visita…</div>';
-        await loadHome(); paint();
-        v.addEventListener('click', e => { const b = e.target.closest('input[type=checkbox][data-a]'); if (b) return; onClick(e); });
-        v.addEventListener('input', onInput); v.addEventListener('change', onChange);
+        view = v; scr = 'home'; storeId = ''; ST = null; topicId = ''; v.innerHTML = '<div class="card empty">Cargando preparación de visita…</div>';
+        await loadHome();
+        // Abre directo la última tienda trabajada: lo primero que se ve es el checklist de la tienda
+        let last = ''; try { last = localStorage.getItem('prep_last') || ''; } catch (e) { }
+        if (last && scopedStores().some(s => s.id === last)) await openStore(last); else paint();
+        if (!v._pv) {
+            v._pv = 1;
+            v.addEventListener('click', e => { if (e.target.closest('input[type=checkbox][data-a]')) return; onClick(e); });
+            v.addEventListener('input', onInput); v.addEventListener('change', onChange);
+        }
     }
     return { render, TEMAS, GRUPOS, PDV, topicStat, advStat, pdvPct };
 })();
